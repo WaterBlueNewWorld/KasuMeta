@@ -46,7 +46,11 @@ public sealed record LibraryItemInfo(
     /// Whether TVDB is one of the providers. Only then is the series' TVDB id an input, so a
     /// TMDB-only install keeps the snapshots it already stored.
     /// </param>
-    public IReadOnlyDictionary<string, string> FetchSnapshot(bool includeTvdb = false)
+    /// <param name="seriesKeys">
+    /// More series provider-id keys that are inputs (those custom providers read through
+    /// <c>{seriesId:Key}</c>), saved as <c>Series.Key</c>.
+    /// </param>
+    public IReadOnlyDictionary<string, string> FetchSnapshot(bool includeTvdb = false, IEnumerable<string>? seriesKeys = null)
     {
         var snapshot = new Dictionary<string, string>(ProviderIds, StringComparer.Ordinal);
         if (Kind is ItemKind.Season or ItemKind.Episode)
@@ -59,6 +63,16 @@ public sealed record LibraryItemInfo(
             if (includeTvdb && SeriesProviderIds.TryGetValue(ProviderNames.Tvdb, out var seriesTvdb))
             {
                 snapshot["Series.Tvdb"] = seriesTvdb;
+            }
+
+            foreach (var key in seriesKeys ?? [])
+            {
+                var match = SeriesProviderIds.Keys.FirstOrDefault(k => k == key)
+                            ?? SeriesProviderIds.Keys.FirstOrDefault(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
+                if (match is not null)
+                {
+                    snapshot["Series." + match] = SeriesProviderIds[match];
+                }
             }
 
             if (SeasonNumber is { } season)

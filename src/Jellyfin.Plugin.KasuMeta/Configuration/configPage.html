@@ -50,8 +50,9 @@
                     For each kind of metadata, the providers it comes from, first choice first. For each
                     language, the first provider with a value wins and the next ones fill what it lacks: a
                     title TVDB doesn't have in Spanish comes from TMDB. A provider is used only when it is
-                    listed here and its key is set (AniList needs none). Changing this fetches the library
-                    again, one request per item and provider.
+                    listed here and its key is set (AniList needs none). Custom providers (below) appear here
+                    for what they map. Changing this fetches the library again, one request per item and
+                    provider.
                 </p>
                 <table id="KasuMetaSources" style="border-collapse: collapse; margin-bottom: 0.5em;"></table>
                 <div id="KasuMetaSourcesWarning" class="fieldDescription" style="display: none; margin-bottom: 1em;"></div>
@@ -81,6 +82,22 @@
                     genres and tags, and romaji titles, which search always finds. Add ja-Latn above to also
                     offer romaji as a display language.
                 </p>
+
+                <h3 class="sectionTitle">Custom providers</h3>
+                <p class="fieldDescription">
+                    Any JSON API can be a provider. Give the URL of each kind of item, built from ids the item
+                    already has: {id:AniList}, {id:Imdb}, {id:Tmdb} or any other provider id Jellyfin knows;
+                    seasons and episodes also take their series' ids ({seriesId:Tmdb}), {season} and
+                    {episode}. Say where the language goes ({locale} es-MX, {language} es, {region} MX, or a
+                    header), where the key goes, and where each value is in the answer, as a JSON path:
+                    data.title, genres[*].name, images[0].url, or alternatives such as data.title | data.name.
+                    Each provider then appears in the table above for what it maps. Test tries a definition
+                    on one item without saving it.
+                </p>
+                <div id="KasuMetaCustomList"></div>
+                <button is="emby-button" type="button" id="KasuMetaCustomAdd" class="raised emby-button" style="margin-bottom: 1.5em;">
+                    <span>Add a provider</span>
+                </button>
 
                 <div class="inputContainer">
                     <label class="inputLabel inputLabelUnfocused" for="RefreshIntervalHours">Refresh interval (hours)</label>
@@ -144,8 +161,9 @@
             pluginUniqueId: '703b8e8e-7d16-40bd-8f92-87fad8b741ae'
         };
 
-        // The categories an admin picks providers for, and the providers that have data for each
-        // (SourceRules.cs). Thumbnails have no provider, so they aren't listed.
+        // The categories an admin picks providers for, and the built-in providers that have data for
+        // each (SourceRules.cs). Thumbnails have no built-in provider: they are listed only when a
+        // custom provider maps them (kasuMetaCategories).
         var KasuMetaCategories = [
             { key: 'name', label: 'Titles', providers: ['tmdb', 'tvdb', 'anilist'] },
             { key: 'overview', label: 'Overviews', providers: ['tmdb', 'tvdb', 'anilist'] },
@@ -156,6 +174,168 @@
             { key: 'image:Logo', label: 'Logos', providers: ['tmdb', 'tvdb'] },
             { key: 'image:Backdrop', label: 'Backdrops', providers: ['tmdb', 'tvdb'] }
         ];
+
+        var KasuMetaReservedIds = ['tmdb', 'tvdb', 'anilist', 'manual', 'dictionary'];
+        var KasuMetaImageTypes = [['Primary', 'Posters'], ['Logo', 'Logos'], ['Backdrop', 'Backdrops'], ['Thumb', 'Thumbnails']];
+
+        // The custom providers being edited (PluginConfiguration.CustomProviders), and the ids
+        // already saved, which can't change any more: values in the database carry them.
+        var KasuMetaCustom = [];
+        var KasuMetaSavedIds = {};
+
+        var KasuMetaPathHelp = 'One request per language: from the root of the answer. One request: from a translation.';
+        var KasuMetaCustomFields = [
+            { key: 'Id', label: 'Id', help: 'Lowercase letters, digits and dashes (e.g. kitsu). Values from this provider carry it as their source, so it can\'t change once saved.' },
+            { key: 'Name', label: 'Name' },
+            { key: 'Enabled', label: 'Turned on', type: 'checkbox' },
+            { key: 'MovieUrl', label: 'Movie URL', help: 'Leave empty when the provider has no movies; the same for the other kinds.' },
+            { key: 'SeriesUrl', label: 'Series URL' },
+            { key: 'SeasonUrl', label: 'Season URL' },
+            { key: 'EpisodeUrl', label: 'Episode URL' },
+            { key: 'ApiKey', label: 'API key', type: 'password', help: 'Stays on the server; clients never see it.' },
+            { key: 'AuthPlacement', label: 'The key goes in', type: 'select', options: [['none', 'The URL, as {apiKey} (or there is no key)'], ['header', 'A header'], ['query', 'A query parameter']] },
+            { key: 'AuthName', label: 'Header or parameter name', help: 'e.g. Authorization, X-Api-Key or api_key.' },
+            { key: 'AuthValue', label: 'Value sent', help: 'With {apiKey} in it, e.g. Bearer {apiKey}.' },
+            { key: 'Headers', label: 'Extra headers', type: 'headers', help: 'One per line, as Name: value. Values may use {locale}, {language}, {region} and {apiKey}.' },
+            { key: 'LocaleMode', label: 'Languages', type: 'select', options: [['per-locale', 'One request per language'], ['single', 'One request with every translation']] },
+            { key: 'LocaleHeader', label: 'Language header', help: 'One request per language: a header that carries the locale, e.g. Accept-Language. Optional.' },
+            { key: 'ResponseLocalePath', label: 'Answered language path', help: 'One request per language: where the answer says its language, for APIs that fall back to English. Optional.' },
+            { key: 'TranslationsPath', label: 'Translations path', help: 'One request: the list of translations, e.g. translations[*].' },
+            { key: 'LocalePath', label: 'Translation language path', help: 'One request: from a translation, e.g. iso_639_1 or locale.' },
+            { key: 'RegionPath', label: 'Translation country path', help: 'One request: from a translation, e.g. iso_3166_1. Optional.' },
+            { key: 'NamePath', label: 'Title path', help: KasuMetaPathHelp },
+            { key: 'OverviewPath', label: 'Overview path' },
+            { key: 'TaglinePath', label: 'Tagline path' },
+            { key: 'GenresPath', label: 'Genres path', help: 'In the language asked for, e.g. genres[*].name.' },
+            { key: 'TagsPath', label: 'Tags path' },
+            { key: 'BaseGenresPath', label: 'English genres path', help: 'From the root: the terms the dictionary below translates. Optional.' },
+            { key: 'BaseTagsPath', label: 'English tags path' },
+            { key: 'OriginalLanguagePath', label: 'Original language path', help: 'From the root. Optional.' },
+            { key: 'ImageBaseUrl', label: 'Image base URL', help: 'Joined to image paths that aren\'t full URLs. Optional.' },
+            { key: 'Images', label: 'Images', type: 'images', help: 'List: from the root, e.g. images.posters[*] (empty for one image). The other paths are from a list entry. Without a language path, an image counts as the language asked for; in one-request mode images need one.' },
+            { key: 'RequestsPerMinute', label: 'Requests per minute', type: 'number' }
+        ];
+
+        function kasuMetaBlankProvider() {
+            return {
+                Id: '', Name: '', Enabled: true, MovieUrl: '', SeriesUrl: '', SeasonUrl: '', EpisodeUrl: '',
+                ApiKey: '', AuthPlacement: 'none', AuthName: '', AuthValue: '{apiKey}', Headers: [],
+                LocaleMode: 'per-locale', LocaleHeader: '', ResponseLocalePath: '', TranslationsPath: '', LocalePath: '',
+                RegionPath: '', NamePath: '', OverviewPath: '', TaglinePath: '', GenresPath: '', TagsPath: '',
+                BaseGenresPath: '', BaseTagsPath: '', OriginalLanguagePath: '', ImageBaseUrl: '', Images: [],
+                RequestsPerMinute: 60
+            };
+        }
+
+        // Starting points; Id, Name, key and switch stay as they are.
+        var KasuMetaPresets = [
+            {
+                key: 'per-locale', label: 'One request per language (template)',
+                values: {
+                    LocaleMode: 'per-locale',
+                    MovieUrl: 'https://api.example.com/movies/{id:Tmdb}?language={locale}',
+                    SeriesUrl: 'https://api.example.com/series/{id:Tmdb}?language={locale}',
+                    AuthPlacement: 'header', AuthName: 'Authorization', AuthValue: 'Bearer {apiKey}',
+                    NamePath: 'title', OverviewPath: 'overview', GenresPath: 'genres[*].name',
+                    Images: [{ ImageType: 'Primary', ListPath: 'posters[*]', UrlPath: 'url', WidthPath: 'width', HeightPath: 'height', LocalePath: '' }]
+                }
+            },
+            {
+                key: 'single', label: 'One request with every translation (template)',
+                values: {
+                    LocaleMode: 'single',
+                    MovieUrl: 'https://api.example.com/movies/{id:Imdb}',
+                    SeriesUrl: 'https://api.example.com/series/{id:Imdb}',
+                    AuthPlacement: 'query', AuthName: 'api_key', AuthValue: '{apiKey}',
+                    TranslationsPath: 'translations[*]', LocalePath: 'language',
+                    NamePath: 'title', OverviewPath: 'overview', BaseGenresPath: 'genres[*]', OriginalLanguagePath: 'original_language'
+                }
+            },
+            {
+                key: 'tmdb', label: 'TMDB translations (example)',
+                values: {
+                    LocaleMode: 'single',
+                    MovieUrl: 'https://api.themoviedb.org/3/movie/{id:Tmdb}/translations',
+                    SeriesUrl: 'https://api.themoviedb.org/3/tv/{id:Tmdb}/translations',
+                    SeasonUrl: 'https://api.themoviedb.org/3/tv/{seriesId:Tmdb}/season/{season}/translations',
+                    EpisodeUrl: 'https://api.themoviedb.org/3/tv/{seriesId:Tmdb}/season/{season}/episode/{episode}/translations',
+                    AuthPlacement: 'query', AuthName: 'api_key', AuthValue: '{apiKey}',
+                    TranslationsPath: 'translations[*]', LocalePath: 'iso_639_1', RegionPath: 'iso_3166_1',
+                    NamePath: 'data.title | data.name', OverviewPath: 'data.overview', TaglinePath: 'data.tagline'
+                }
+            }
+        ];
+
+        function kasuMetaIdOk(id) {
+            return /^[a-z][a-z0-9-]{1,31}$/.test(id || '') && KasuMetaReservedIds.indexOf(id) < 0;
+        }
+
+        // What the page can tell without the server (CustomProviderRules.Problems has the rest).
+        function kasuMetaCustomProblems(p) {
+            var problems = [];
+            if (!kasuMetaIdOk(p.Id)) {
+                problems.push('The id needs 2–32 lowercase letters, digits or dashes, starting with a letter, and can\'t be ' + KasuMetaReservedIds.join(', ') + '.');
+            } else if (KasuMetaCustom.filter(function (o) { return o.Id === p.Id; }).length > 1) {
+                problems.push('Another provider has the id ' + p.Id + '.');
+            }
+
+            if (!['MovieUrl', 'SeriesUrl', 'SeasonUrl', 'EpisodeUrl'].some(function (k) { return (p[k] || '').trim(); })) {
+                problems.push('Set the URL of at least one kind of item.');
+            }
+
+            if (!kasuMetaAllCategories().some(function (c) { return kasuMetaMaps(p, c); })) {
+                problems.push('Map at least one field or image type.');
+            }
+
+            return problems;
+        }
+
+        function kasuMetaSet(value) {
+            return !!(value && String(value).trim());
+        }
+
+        // CustomProviderRules.Maps.
+        function kasuMetaMaps(p, category) {
+            switch (category) {
+                case 'name': return kasuMetaSet(p.NamePath);
+                case 'overview': return kasuMetaSet(p.OverviewPath);
+                case 'tagline': return kasuMetaSet(p.TaglinePath);
+                case 'genres': return kasuMetaSet(p.GenresPath) || kasuMetaSet(p.BaseGenresPath);
+                case 'tags': return kasuMetaSet(p.TagsPath) || kasuMetaSet(p.BaseTagsPath);
+                default:
+                    return category.indexOf('image:') === 0 && (p.Images || []).some(function (i) {
+                        return i && i.ImageType === category.substring(6) && kasuMetaSet(i.UrlPath);
+                    });
+            }
+        }
+
+        function kasuMetaAllCategories() {
+            return KasuMetaCategories.map(function (c) { return c.key; }).concat(['image:Thumb']);
+        }
+
+        // The categories the sources table shows: the built-in providers, then the custom ones
+        // that map each; thumbnails only when a custom provider maps them.
+        function kasuMetaCategories() {
+            function custom(key) {
+                var ids = [];
+                KasuMetaCustom.forEach(function (p) {
+                    if (kasuMetaIdOk(p.Id) && kasuMetaMaps(p, key) && ids.indexOf(p.Id) < 0) {
+                        ids.push(p.Id);
+                    }
+                });
+                return ids;
+            }
+
+            var list = KasuMetaCategories.map(function (c) {
+                return { key: c.key, label: c.label, providers: c.providers.concat(custom(c.key)) };
+            });
+            var thumbs = custom('image:Thumb');
+            if (thumbs.length) {
+                list.push({ key: 'image:Thumb', label: 'Thumbnails', providers: thumbs });
+            }
+
+            return list;
+        }
 
         // Rows are built with textContent only: error messages and terms come from providers.
         function kasuMetaRow(table, cells, header) {
@@ -186,7 +366,13 @@
         }
 
         function kasuMetaProviderName(name) {
-            return { tmdb: 'TMDB', tvdb: 'TVDB', anilist: 'AniList' }[name] || name;
+            var builtIn = { tmdb: 'TMDB', tvdb: 'TVDB', anilist: 'AniList' }[name];
+            if (builtIn) {
+                return builtIn;
+            }
+
+            var custom = KasuMetaCustom.filter(function (p) { return p.Id === name; })[0];
+            return custom && custom.Name && custom.Name.trim() ? custom.Name.trim() : name;
         }
 
         // Before an admin saves rules, each category follows the 1.1 settings: TMDB and TVDB as
@@ -219,20 +405,31 @@
             });
             var legacy = kasuMetaLegacyOrder(config);
             var rules = {};
-            KasuMetaCategories.forEach(function (c) {
+            kasuMetaCategories().forEach(function (c) {
                 var wanted = saved[c.key.toLowerCase()] || legacy;
                 rules[c.key] = wanted.filter(function (p, i) { return c.providers.indexOf(p) >= 0 && wanted.indexOf(p) === i; });
             });
             return rules;
         }
 
+        function kasuMetaOrdinal(n) {
+            return ['1st', '2nd', '3rd'][n - 1] || n + 'th';
+        }
+
         function kasuMetaBuildSources(rules) {
             var table = document.querySelector('#KasuMetaSources');
+            var categories = kasuMetaCategories();
+            var slots = Math.max.apply(null, [3].concat(categories.map(function (c) { return c.providers.length; })));
             table.replaceChildren();
-            kasuMetaRow(table, ['', '1st choice', '2nd choice', '3rd choice'], true);
-            KasuMetaCategories.forEach(function (c) {
+            var header = [''];
+            for (var n = 1; n <= slots; n++) {
+                header.push(kasuMetaOrdinal(n) + ' choice');
+            }
+
+            kasuMetaRow(table, header, true);
+            categories.forEach(function (c) {
                 var cells = [c.label];
-                for (var slot = 0; slot < 3; slot++) {
+                for (var slot = 0; slot < slots; slot++) {
                     var select = document.createElement('select');
                     select.className = 'emby-select-withcolor emby-select';
                     select.setAttribute('data-category', c.key);
@@ -257,8 +454,9 @@
             kasuMetaCheckSources();
         }
 
+        // The table's current choice per category, as ProviderRules.
         function kasuMetaReadSources() {
-            return KasuMetaCategories.map(function (c) {
+            return kasuMetaCategories().map(function (c) {
                 var picked = [];
                 document.querySelectorAll('#KasuMetaSources select[data-category="' + c.key + '"]').forEach(function (select) {
                     if (select.value && picked.indexOf(select.value) < 0) {
@@ -283,11 +481,347 @@
                 missing.push('TVDB');
             }
 
+            var off = [];
+            KasuMetaCustom.forEach(function (p) {
+                if (!listed[p.Id]) {
+                    return;
+                }
+
+                var name = kasuMetaProviderName(p.Id);
+                if (!p.Enabled) {
+                    off.push(name);
+                } else if (kasuMetaUsesKey(p) && !(p.ApiKey || '').trim()) {
+                    missing.push(name);
+                }
+            });
+
+            var text = missing.length ? missing.join(' and ') + ' listed without a key: skipped until the key is set.' : '';
+            if (off.length) {
+                text += (text ? ' ' : '') + off.join(' and ') + ' listed but turned off: skipped until turned on.';
+            }
+
             var warning = document.querySelector('#KasuMetaSourcesWarning');
-            warning.textContent = missing.length
-                ? missing.join(' and ') + ' listed without a key: skipped until the key is set.'
-                : '';
-            warning.style.display = missing.length ? '' : 'none';
+            warning.textContent = text;
+            warning.style.display = text ? '' : 'none';
+        }
+
+        // CustomProviderRules.UsesApiKey.
+        function kasuMetaUsesKey(p) {
+            return (p.AuthPlacement || 'none') !== 'none'
+                || ['MovieUrl', 'SeriesUrl', 'SeasonUrl', 'EpisodeUrl'].some(function (k) { return /\{apiKey\}/i.test(p[k] || ''); })
+                || (p.Headers || []).some(function (h) { return /\{apiKey\}/i.test(h.Value || ''); });
+        }
+
+        // After an edit that may change what providers exist or map: rebuild the sources table,
+        // keeping what is picked.
+        function kasuMetaCustomChanged() {
+            var rules = {};
+            kasuMetaReadSources().forEach(function (r) { rules[r.Category] = r.Providers; });
+            kasuMetaBuildSources(rules);
+            document.querySelectorAll('#KasuMetaCustomList [data-provider]').forEach(function (block) {
+                kasuMetaCustomSummary(block, KasuMetaCustom[parseInt(block.getAttribute('data-provider'), 10)]);
+            });
+        }
+
+        function kasuMetaCustomSummary(block, p) {
+            var summary = block.querySelector('summary');
+            summary.textContent = (p.Name || p.Id || 'New provider') + (p.Id ? ' (' + p.Id + ')' : '') + (p.Enabled ? '' : ' — off');
+            var problems = kasuMetaCustomProblems(p);
+            var box = block.querySelector('.kasuMetaProblems');
+            box.textContent = problems.join(' ');
+            box.style.display = problems.length ? '' : 'none';
+        }
+
+        function kasuMetaHeadersText(headers) {
+            return (headers || []).map(function (h) { return h.Name + ': ' + h.Value; }).join('\n');
+        }
+
+        function kasuMetaParseHeaders(text) {
+            return text.split('\n').map(function (line) {
+                var colon = line.indexOf(':');
+                return colon < 0 ? null : { Name: line.substring(0, colon).trim(), Value: line.substring(colon + 1).trim() };
+            }).filter(function (h) { return h && h.Name; });
+        }
+
+        function kasuMetaInput(type, value) {
+            var input = document.createElement('input');
+            input.type = type;
+            input.className = 'emby-input';
+            input.style.width = '100%';
+            input.value = value === null || value === undefined ? '' : String(value);
+            return input;
+        }
+
+        function kasuMetaField(container, label, control, help) {
+            var wrap = document.createElement('div');
+            wrap.className = 'inputContainer';
+            wrap.style.marginBottom = '0.8em';
+            var caption = document.createElement('label');
+            caption.className = 'inputLabel';
+            caption.textContent = label;
+            wrap.appendChild(caption);
+            wrap.appendChild(control);
+            if (help) {
+                var text = document.createElement('div');
+                text.className = 'fieldDescription';
+                text.textContent = help;
+                wrap.appendChild(text);
+            }
+
+            container.appendChild(wrap);
+        }
+
+        function kasuMetaImagesEditor(p) {
+            var table = document.createElement('table');
+            table.style.borderCollapse = 'collapse';
+            table.style.width = '100%';
+            kasuMetaRow(table, ['', 'List', 'URL', 'Width', 'Height', 'Language'], true);
+            var columns = ['ListPath', 'UrlPath', 'WidthPath', 'HeightPath', 'LocalePath'];
+            KasuMetaImageTypes.forEach(function (type) {
+                var current = (p.Images || []).filter(function (i) { return i.ImageType === type[0]; })[0] || {};
+                var cells = [type[1]];
+                columns.forEach(function (column) {
+                    var input = kasuMetaInput('text', current[column]);
+                    input.setAttribute('data-image', type[0]);
+                    input.setAttribute('data-column', column);
+                    input.addEventListener('input', function () {
+                        var images = (p.Images || []).filter(function (i) { return i.ImageType !== type[0]; });
+                        var entry = { ImageType: type[0] };
+                        table.querySelectorAll('input[data-image="' + type[0] + '"]').forEach(function (cell) {
+                            entry[cell.getAttribute('data-column')] = cell.value.trim();
+                        });
+                        if (columns.some(function (c) { return entry[c]; })) {
+                            images.push(entry);
+                        }
+
+                        p.Images = images;
+                        kasuMetaCustomChanged();
+                    });
+                    cells.push(input);
+                });
+                kasuMetaRow(table, cells);
+            });
+            return table;
+        }
+
+        function kasuMetaTestPanel(p) {
+            var panel = document.createElement('div');
+            panel.style.margin = '1em 0';
+            var item = kasuMetaInput('text', '');
+            item.placeholder = 'Item id, from the item page\'s address (…details?id=…)';
+            var locale = kasuMetaInput('text', '');
+            locale.placeholder = 'Locale (empty: the first enabled one)';
+            var button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'raised emby-button';
+            button.textContent = 'Test on this item';
+            var output = document.createElement('div');
+            kasuMetaField(panel, 'Test on an item', item);
+            kasuMetaField(panel, 'Language', locale);
+            panel.appendChild(button);
+            panel.appendChild(output);
+            button.addEventListener('click', function () {
+                output.replaceChildren();
+                if (!item.value.trim()) {
+                    return;
+                }
+
+                Dashboard.showLoadingMsg();
+                ApiClient.ajax({
+                    type: 'POST',
+                    url: ApiClient.getUrl('KasuMeta/CustomProviders/Test'),
+                    data: JSON.stringify({ Provider: kasuMetaCleanProvider(p), ItemId: item.value.trim(), Locale: locale.value.trim() || null }),
+                    contentType: 'application/json',
+                    dataType: 'json'
+                }).then(function (r) {
+                    Dashboard.hideLoadingMsg();
+                    kasuMetaShowTest(output, r);
+                }, function () {
+                    Dashboard.hideLoadingMsg();
+                    var table = document.createElement('table');
+                    kasuMetaRow(table, ['Test', 'Failed: check the item id.']);
+                    output.appendChild(table);
+                });
+            });
+            return panel;
+        }
+
+        function kasuMetaShowTest(output, r) {
+            var table = document.createElement('table');
+            table.style.borderCollapse = 'collapse';
+            table.style.margin = '1em 0';
+            (r.Problems || []).forEach(function (problem) { kasuMetaRow(table, ['Problem', problem]); });
+            if (r.Note) {
+                kasuMetaRow(table, ['Not sent', r.Note]);
+            }
+
+            (r.Requests || []).forEach(function (call) {
+                kasuMetaRow(table, ['Request', (call.Locale ? call.Locale + ': ' : '') + call.Url + (call.Found ? '' : ' (not found)')]);
+            });
+            if (r.Error) {
+                kasuMetaRow(table, ['Error', r.Error]);
+            }
+
+            (r.Values || []).forEach(function (v) { kasuMetaRow(table, [v.Field + ' (' + v.Locale + ')', v.Value]); });
+            (r.BaseTerms || []).forEach(function (t) { kasuMetaRow(table, [t.Field + ' (English)', t.Terms.join(', ')]); });
+            (r.Images || []).forEach(function (i) {
+                kasuMetaRow(table, [i.ImageType + ' (' + i.Locale + ')', i.Url + (i.Width ? ' ' + i.Width + '×' + i.Height : '')]);
+            });
+            if (r.OriginalLanguage) {
+                kasuMetaRow(table, ['Original language', r.OriginalLanguage]);
+            }
+
+            if (!(r.Problems || []).length && !r.Note && !r.Error && !(r.Values || []).length && !(r.Images || []).length && !(r.BaseTerms || []).length) {
+                kasuMetaRow(table, ['Result', 'Nothing at the configured paths.']);
+            }
+
+            output.appendChild(table);
+            if (r.Raw) {
+                var raw = document.createElement('pre');
+                raw.style.whiteSpace = 'pre-wrap';
+                raw.style.maxHeight = '20em';
+                raw.style.overflow = 'auto';
+                try {
+                    raw.textContent = JSON.stringify(JSON.parse(r.Raw), null, 2);
+                } catch (e) {
+                    raw.textContent = r.Raw;
+                }
+
+                output.appendChild(raw);
+            }
+        }
+
+        function kasuMetaRenderCustom() {
+            var list = document.querySelector('#KasuMetaCustomList');
+            list.replaceChildren();
+            KasuMetaCustom.forEach(function (p, index) {
+                var block = document.createElement('details');
+                block.setAttribute('data-provider', String(index));
+                block.style.margin = '0 0 1em 0';
+                block.style.padding = '0.5em 1em';
+                block.style.border = '1px solid rgba(128, 128, 128, 0.4)';
+                block.open = !p.Id;
+                var summary = document.createElement('summary');
+                summary.style.cursor = 'pointer';
+                summary.style.fontWeight = 'bold';
+                block.appendChild(summary);
+                var problems = document.createElement('div');
+                problems.className = 'fieldDescription kasuMetaProblems';
+                problems.style.color = '#e67e22';
+                block.appendChild(problems);
+
+                var preset = document.createElement('select');
+                preset.className = 'emby-select-withcolor emby-select';
+                var choose = document.createElement('option');
+                choose.value = '';
+                choose.textContent = 'Fill from a preset…';
+                preset.appendChild(choose);
+                KasuMetaPresets.forEach(function (option) {
+                    var o = document.createElement('option');
+                    o.value = option.key;
+                    o.textContent = option.label;
+                    preset.appendChild(o);
+                });
+                preset.addEventListener('change', function () {
+                    var chosen = KasuMetaPresets.filter(function (o) { return o.key === preset.value; })[0];
+                    if (!chosen) {
+                        return;
+                    }
+
+                    var keep = { Id: p.Id, Name: p.Name, ApiKey: p.ApiKey, Enabled: p.Enabled, RequestsPerMinute: p.RequestsPerMinute };
+                    KasuMetaCustom[index] = Object.assign(kasuMetaBlankProvider(), JSON.parse(JSON.stringify(chosen.values)), keep);
+                    kasuMetaRenderCustom();
+                    kasuMetaCustomChanged();
+                });
+                kasuMetaField(block, 'Preset', preset, 'Replaces the URLs and paths; the id, name and key stay.');
+
+                KasuMetaCustomFields.forEach(function (f) {
+                    var control;
+                    if (f.type === 'checkbox') {
+                        control = document.createElement('input');
+                        control.type = 'checkbox';
+                        control.checked = !!p[f.key];
+                        control.addEventListener('change', function () {
+                            p[f.key] = control.checked;
+                            kasuMetaCustomChanged();
+                            kasuMetaCheckSources();
+                        });
+                    } else if (f.type === 'select') {
+                        control = document.createElement('select');
+                        control.className = 'emby-select-withcolor emby-select';
+                        f.options.forEach(function (option) {
+                            var o = document.createElement('option');
+                            o.value = option[0];
+                            o.textContent = option[1];
+                            control.appendChild(o);
+                        });
+                        control.value = p[f.key] || f.options[0][0];
+                        control.addEventListener('change', function () {
+                            p[f.key] = control.value;
+                            kasuMetaCustomChanged();
+                            kasuMetaCheckSources();
+                        });
+                    } else if (f.type === 'headers') {
+                        control = document.createElement('textarea');
+                        control.className = 'emby-textarea';
+                        control.rows = 2;
+                        control.style.width = '100%';
+                        control.value = kasuMetaHeadersText(p.Headers);
+                        control.addEventListener('input', function () {
+                            p.Headers = kasuMetaParseHeaders(control.value);
+                        });
+                    } else if (f.type === 'images') {
+                        control = kasuMetaImagesEditor(p);
+                    } else {
+                        control = kasuMetaInput(f.type === 'number' ? 'number' : f.type === 'password' ? 'password' : 'text', p[f.key]);
+                        if (f.type === 'password') {
+                            control.autocomplete = 'off';
+                        }
+
+                        if (f.key === 'Id' && KasuMetaSavedIds[p.Id]) {
+                            control.disabled = true;
+                        }
+
+                        control.addEventListener('input', function () {
+                            p[f.key] = f.type === 'number' ? (parseInt(control.value, 10) || 60) : control.value;
+                            kasuMetaCustomChanged();
+                            if (f.key === 'ApiKey' || f.key === 'AuthPlacement') {
+                                kasuMetaCheckSources();
+                            }
+                        });
+                    }
+
+                    kasuMetaField(block, f.label, control, f.help);
+                });
+
+                block.appendChild(kasuMetaTestPanel(p));
+                var remove = document.createElement('button');
+                remove.type = 'button';
+                remove.className = 'raised emby-button';
+                remove.textContent = 'Remove this provider';
+                remove.addEventListener('click', function () {
+                    KasuMetaCustom.splice(index, 1);
+                    kasuMetaRenderCustom();
+                    kasuMetaCustomChanged();
+                });
+                block.appendChild(remove);
+                list.appendChild(block);
+                kasuMetaCustomSummary(block, p);
+            });
+        }
+
+        // A provider as saved: text trimmed, empty headers and images left out.
+        function kasuMetaCleanProvider(p) {
+            var clean = Object.assign(kasuMetaBlankProvider(), p);
+            Object.keys(clean).forEach(function (k) {
+                if (typeof clean[k] === 'string') {
+                    clean[k] = clean[k].trim();
+                }
+            });
+            clean.Headers = (p.Headers || []).filter(function (h) { return h && h.Name; });
+            clean.Images = (p.Images || []).filter(function (i) { return i && i.ImageType && i.UrlPath; });
+            clean.RequestsPerMinute = parseInt(p.RequestsPerMinute, 10) || 60;
+            return clean;
         }
 
         function kasuMetaLoadTerms() {
@@ -370,7 +904,7 @@
                 kasuMetaRow(table, ['TMDB key', s.TmdbConfigured ? 'Set' : 'Missing']);
                 kasuMetaRow(table, ['TVDB key', s.TvdbConfigured ? 'Set' : 'Missing']);
                 var sources = s.Sources || {};
-                KasuMetaCategories.forEach(function (c) {
+                kasuMetaCategories().forEach(function (c) {
                     var order = sources[c.key] || [];
                     kasuMetaRow(table, [c.label, order.length ? order.map(kasuMetaProviderName).join(', then ') : 'Nothing (no listed provider is set up)']);
                 });
@@ -388,6 +922,13 @@
                     }
 
                     kasuMetaRow(table, [kasuMetaProviderName(name), text]);
+                });
+                (s.CustomProviders || []).forEach(function (p) {
+                    var text = p.Usable ? 'In use'
+                        : !p.Enabled ? 'Turned off'
+                        : (p.Problems || []).length ? 'Not used: ' + p.Problems.join(' ')
+                        : 'Not used: no category lists it, or its key is missing';
+                    kasuMetaRow(table, [(p.Name || p.Id) + ' (custom)', text]);
                 });
 
                 var recent = s.RecentErrors || [];
@@ -409,6 +950,11 @@
         document.querySelector('#KasuMetaTermsSave').addEventListener('click', kasuMetaSaveTerms);
         document.querySelector('#TmdbApiKey').addEventListener('input', kasuMetaCheckSources);
         document.querySelector('#TvdbApiKey').addEventListener('input', kasuMetaCheckSources);
+        document.querySelector('#KasuMetaCustomAdd').addEventListener('click', function () {
+            KasuMetaCustom.push(kasuMetaBlankProvider());
+            kasuMetaRenderCustom();
+            kasuMetaCustomChanged();
+        });
 
         document.querySelector('#KasuMetaConfigPage')
             .addEventListener('pageshow', function () {
@@ -421,6 +967,10 @@
                     document.querySelector('#TvdbApiKey').value = config.TvdbApiKey || '';
                     document.querySelector('#TvdbPin').value = config.TvdbPin || '';
                     document.querySelector('#RefreshIntervalHours').value = config.RefreshIntervalHours;
+                    KasuMetaCustom = (config.CustomProviders || []).map(function (p) { return Object.assign(kasuMetaBlankProvider(), p); });
+                    KasuMetaSavedIds = {};
+                    KasuMetaCustom.forEach(function (p) { KasuMetaSavedIds[p.Id] = true; });
+                    kasuMetaRenderCustom();
                     kasuMetaBuildSources(kasuMetaEffectiveRules(config));
 
                     var datalist = document.querySelector('#KasuMetaTermLocales');
@@ -455,11 +1005,14 @@
                     config.TmdbApiKey = document.querySelector('#TmdbApiKey').value.trim();
                     config.TvdbApiKey = document.querySelector('#TvdbApiKey').value.trim();
                     config.TvdbPin = document.querySelector('#TvdbPin').value.trim();
+                    config.CustomProviders = KasuMetaCustom.map(kasuMetaCleanProvider);
                     // Every category is saved, so the legacy settings no longer decide anything.
                     config.ProviderRules = kasuMetaReadSources();
                     config.RefreshIntervalHours = parseInt(document.querySelector('#RefreshIntervalHours').value, 10) || 168;
                     ApiClient.updatePluginConfiguration(KasuMetaConfig.pluginUniqueId, config).then(function (result) {
                         Dashboard.processPluginConfigurationUpdateResult(result);
+                        config.CustomProviders.forEach(function (p) { KasuMetaSavedIds[p.Id] = true; });
+                        kasuMetaRenderCustom();
                         kasuMetaLoadStatus();
                     });
                 });

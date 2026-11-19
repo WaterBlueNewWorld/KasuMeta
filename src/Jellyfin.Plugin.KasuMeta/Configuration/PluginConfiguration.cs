@@ -73,6 +73,15 @@ public class PluginConfiguration : BasePluginConfiguration
     /// </summary>
     public bool AniListEnabled { get; set; } = true;
 
+    /// <summary>
+    /// Gets or sets the providers the admin defined (<see cref="CustomProvider"/>): extra JSON
+    /// APIs, used like the built-in ones once some category lists them. Their keys are never
+    /// sent to clients.
+    /// </summary>
+#pragma warning disable CA1819 // Jellyfin's XML serializer needs a settable array.
+    public CustomProvider[] CustomProviders { get; set; } = [];
+#pragma warning restore CA1819
+
     /// <summary>Gets or sets how old a fetched row may get before the refresh task re-fetches it.</summary>
     public int RefreshIntervalHours { get; set; } = 24 * 7;
 }

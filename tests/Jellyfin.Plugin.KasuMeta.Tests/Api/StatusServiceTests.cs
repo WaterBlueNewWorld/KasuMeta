@@ -110,4 +110,24 @@ public sealed class StatusServiceTests : IDisposable
 
     private Task State(Guid id, FetchStatus status, string? error = null, ItemKind? kind = ItemKind.Movie, DateTimeOffset? at = null) =>
         _db.Store.SetFetchStateAsync(new FetchState(id, NoIds, at ?? _db.Time.Now, status, error, MetadataFetcher.FetchVersion, kind), None);
+
+    [Fact]
+    public async Task Custom_providers_report_their_health_without_their_keys()
+    {
+        var broken = Support.SampleProviders.Single();
+        broken.TranslationsPath = string.Empty;
+        _config.Current.CustomProviders = [Support.SampleProviders.PerLocale(), broken];
+        _config.Current.ProviderRules = [new ProviderRule { Category = "name", Providers = ["myapi", "tmdb"] }];
+
+        var status = await _service.BuildAsync(None);
+
+        Assert.Equal(["tmdb"], status.MetadataProviders); // custom ones aren't listed there
+        Assert.Equal(["myapi", "tmdb"], status.Sources[MetadataCategories.Name]);
+        Assert.Equal(("myapi", "My API", true, true), (status.CustomProviders[0].Id, status.CustomProviders[0].Name, status.CustomProviders[0].Enabled, status.CustomProviders[0].Usable));
+        Assert.Empty(status.CustomProviders[0].Problems);
+        Assert.False(status.CustomProviders[1].Usable);
+        Assert.NotEmpty(status.CustomProviders[1].Problems);
+        var json = System.Text.Json.JsonSerializer.Serialize(status);
+        Assert.DoesNotContain(Support.SampleProviders.Key, json, StringComparison.Ordinal);
+    }
 }

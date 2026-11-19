@@ -76,9 +76,10 @@ Dashboard › Plugins › KasuMeta:
 | Enabled locales | BCP-47 codes, e.g. `en-US, es-MX, ja-JP`. Translations are kept for these locales and their fallbacks. |
 | Fall back to the base language | Lets `es-MX` be answered with `es` or `es-ES`. |
 | Use the original language when nothing else exists | On by default. A field with nothing in the reader's language (nor, with the setting above, another region of it) is served in the item's original language. Applies even with base-language fallback off. |
-| Sources per field | For titles, overviews, taglines, genres, tags, posters, logos and backdrops: up to three providers, first choice first. For each language the first one with a value wins; the next ones fill what it lacks. A provider is used only when some field lists it and it is set up. |
+| Sources per field | For titles, overviews, taglines, genres, tags, posters, logos and backdrops: the providers it comes from, first choice first. For each language the first one with a value wins; the next ones fill what it lacks. A provider is used only when some field lists it and it is set up. Custom providers are offered for what they map (and for thumbnails, which no built-in provider has). |
 | TMDB API key | A v3 key or a v4 read access token. Needed when TMDB is listed. It stays on the server; clients never see it. |
 | TVDB API key, subscriber PIN | A TVDB v4 key, needed when TVDB is listed; the PIN only for a user-supported key. Both stay on the server. |
+| Custom providers | Extra JSON APIs you define; see below. |
 | Refresh interval | How old a translation may get before it's fetched again. |
 
 Until the page is saved, an install upgraded from 1.1 keeps its old choice: TMDB and TVDB as
@@ -111,9 +112,62 @@ dictionary entry for them replaces them in TMDB's lists.
 episodes, their series'), else from TMDB or TVDB. Its values are kept even when that language
 isn't enabled, so they can be served as the last resort.
 
+### Custom providers
+
+Any JSON REST API can be a provider. A custom provider is matched to items by ids they already
+have; there is no search by title. Each one has:
+
+- **Id**: lowercase letters, digits and dashes (`kitsu`). Values from it carry it as their
+  `Source` in the API, so it can't change once saved. `tmdb`, `tvdb`, `anilist`, `manual` and
+  `dictionary` are taken.
+- **URLs** for movies, series, seasons and episodes; leave a kind empty if the API has none.
+  Placeholders, each URI-escaped:
+
+  | Placeholder | Value |
+  |---|---|
+  | `{id:Key}` | The item's provider id `Key`, as Jellyfin names it: `Tmdb`, `Tvdb`, `Imdb`, `AniList`, or any other metadata plugin's. An item without it is skipped. |
+  | `{seriesId:Key}` | Seasons and episodes: their series' id `Key`. |
+  | `{season}`, `{episode}` | Seasons and episodes: their numbers. |
+  | `{locale}`, `{language}`, `{region}` | The language asked for: `es-MX`, `es`, `MX`. |
+  | `{apiKey}` | The key. |
+
+- **Key**: kept on the server, never sent to clients. It goes in a header (`Authorization:
+  Bearer {apiKey}`, `X-Api-Key: {apiKey}`), a query parameter (`api_key`), or the URL itself.
+  Extra headers can be added; their values take the locale placeholders and `{apiKey}`.
+- **Languages**, one of two modes:
+  - *One request per language*: one request per enabled locale (plus the original language),
+    with the locale in the URL or a header such as `Accept-Language`. A URL with `{language}`
+    only asks once per language, and a bare-language answer (`es`) serves every enabled locale of
+    that language. If the API falls back to English silently, point *Answered language path* at
+    where it says which language it answered in.
+  - *One request with every translation*: one request whose answer lists the translations
+    (*Translations path*, e.g. `translations[*]`), each with its language (*Translation language
+    path*, `iso_639_1`) and optionally its country (`iso_3166_1`).
+- **Paths** of each value in the answer, from its root (one request per language) or from a
+  translation (one request): titles, overviews, taglines, genres and tags in that language;
+  genres and tags in English (from the root: the terms the dictionary translates; without them,
+  an English list stands in); the original language; and per image type, the list of images,
+  then the URL, width, height and language of each entry. Relative image URLs are joined to the
+  *image base URL*.
+
+  The path syntax: `data.title`, `$.results[0].name` (an index; negative counts from the end),
+  `genres[*].name` (every element), `['odd key']`, and alternatives tried in order,
+  `data.title | data.name`. A path that matches nothing simply gives no value.
+
+The provider then appears in **Sources per field** for each field it maps. The page's presets
+fill in a template for either mode, or TMDB's `/translations` endpoint as a worked example (its
+query-parameter key is a v3 key; for a v4 token use the header `Authorization: Bearer {apiKey}`).
+**Test** tries a definition on one item before saving it: it shows the requests (key hidden),
+the values each path read and the raw answer, and stores nothing. Requests go one at a time per
+provider, at most its *requests per minute* (60 by default); 429, 5xx and network errors are
+retried. Answers over 4 MiB are refused.
+
+Editing the URLs or paths of a provider some field lists fetches the library again; changing its key or name
+doesn't. Removing it (or taking it out of every field) removes its values on the next fetch.
+
 The **Status** panel on the same page shows the progress (items waiting, fetched, failed), the
-latest failures with the items' names, and each provider's requests, retries and failures since
-the server started. Failed items are retried by the daily "Refresh stale translations" task, and
+latest failures with the items' names, each provider's requests, retries and failures since
+the server started, and whether each custom provider is in use or what is wrong with it. Failed items are retried by the daily "Refresh stale translations" task, and
 each failure is logged as a warning.
 
 ## API

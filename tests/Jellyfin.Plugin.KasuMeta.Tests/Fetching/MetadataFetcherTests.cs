@@ -70,7 +70,7 @@ public sealed class MetadataFetcherTests : IDisposable
 
     public MetadataFetcherTests()
     {
-        _fetcher = new MetadataFetcher(_library, _db.Store, _tmdb, _tvdb, _aniList, _config, _db.Time, NullLogger<MetadataFetcher>.Instance);
+        _fetcher = new MetadataFetcher(_library, _db.Store, _tmdb, _tvdb, _aniList, new FakeCustomClient(), _config, _db.Time, NullLogger<MetadataFetcher>.Instance);
         _tmdb.Answer = _ => Antitrust_;
         _aniList.Answer = _ => MagiaAniList;
     }

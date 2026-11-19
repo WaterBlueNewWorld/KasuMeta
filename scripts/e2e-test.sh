@@ -8,7 +8,8 @@
 # Temporarily restricts the test user to the Movies library (visibility check) and restores it.
 # With a TVDB key on the plugin page, also switches titles to "TVDB, then TMDB" for a moment (the
 # library is fetched again, twice) and puts the saved configuration back. Uploads a logo and adds
-# a dictionary entry, and removes both afterwards.
+# a dictionary entry, and removes both afterwards. Defines TMDB's translations endpoint as a custom
+# provider for titles for a moment (the library is fetched again, twice), with the TMDB key.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -320,6 +321,48 @@ else
   wait_cabin "d['Locales']['es-MX'].get('Name', {}).get('Source') == 'tmdb' and 'tvdb' not in str(d)" \
     && pass "back on TMDB only, TMDB's titles return and TVDB's are gone" || fail "restore providers"
 fi
+
+echo "Custom providers"
+# TMDB's /translations endpoint, defined as a custom provider "tmdbx" with the saved TMDB key (a v4
+# token goes in a Bearer header, a v3 key in the query, as TmdbClient does).
+tmdbx="$(json "json.dumps({'Id': 'tmdbx', 'Name': 'TMDB translations', 'Enabled': True,
+    'MovieUrl': 'https://api.themoviedb.org/3/movie/{id:Tmdb}/translations',
+    'SeriesUrl': 'https://api.themoviedb.org/3/tv/{id:Tmdb}/translations',
+    'ApiKey': d['TmdbApiKey'],
+    **({'AuthPlacement': 'header', 'AuthName': 'Authorization', 'AuthValue': 'Bearer {apiKey}'} if d['TmdbApiKey'].startswith('eyJ')
+       else {'AuthPlacement': 'query', 'AuthName': 'api_key', 'AuthValue': '{apiKey}'}),
+    'LocaleMode': 'single', 'TranslationsPath': 'translations[*]', 'LocalePath': 'iso_639_1', 'RegionPath': 'iso_3166_1',
+    'NamePath': 'data.title | data.name', 'OverviewPath': 'data.overview', 'TaglinePath': 'data.tagline'})" <<<"$saved_config")"
+tmdb_key="$(json "d['TmdbApiKey']" <<<"$saved_config")"
+test_body="{\"Provider\":$tmdbx,\"ItemId\":\"$antitrust\"}"
+[[ "$(status -X POST -H "$U" -H 'Content-Type: application/json' --data "$test_body" "$base/KasuMeta/CustomProviders/Test")" == 403 ]] \
+  && pass "testing a provider is for administrators (403)" || fail "custom test 403"
+[[ "$(status -H "$U" "$plugin_config")" == 403 ]] \
+  && pass "the plugin configuration (which holds the keys) is for administrators (403)" || fail "config 403"
+body="$(curl -sS -X POST -H "$A" -H 'Content-Type: application/json' --data "$test_body" "$base/KasuMeta/CustomProviders/Test")"
+[[ "$(json "any(v['Locale'] == 'es-MX' and v['Field'] == 'name' and v['Value'] == 'Amenaza Virtual' for v in d['Values'])" <<<"$body")" == "True" ]] \
+  && pass "Test reads Antitrust's es-MX title through the paths" || fail "custom test: $body"
+[[ "$body" != *"$tmdb_key"* && "$(json "d['Requests'][0]['Url'].startswith('https://api.themoviedb.org/3/movie/')" <<<"$body")" == "True" ]] \
+  && pass "and shows the request with the key hidden" || fail "key leaked in test: $body"
+[[ "$(status -X POST -H "$A" -H 'Content-Type: application/json' --data "{\"Provider\":$tmdbx,\"ItemId\":\"nope\"}" "$base/KasuMeta/CustomProviders/Test")" == 400 ]] \
+  && pass "a bad item id -> 400" || fail "custom test 400"
+
+trap 'put_config "$saved_config"' EXIT
+put_config "$(TMDBX="$tmdbx" json "json.dumps({**d, 'CustomProviders': [json.loads(__import__('os').environ['TMDBX'])], 'ProviderRules': [
+    r for r in (d.get('ProviderRules') or []) if r['Category'] != 'name'
+  ] + [{'Category': 'name', 'Providers': ['tmdbx', 'tmdb', 'anilist']}]})" <<<"$saved_config")"
+wait_cabin "d['Locales']['es-MX'].get('Name', {}).get('Source') == 'tmdbx'" \
+  && pass "with the custom provider first for titles, the library is fetched again and its title wins" || fail "tmdbx never won"
+[[ "$(all | json "d['Locales']['es-MX']['Name']['Value'] == 'La cabaña del terror' and d['Locales']['es-MX']['Overview']['Source'] != 'tmdbx'")" == "True" ]] \
+  && pass "it serves the same es-MX title TMDB has, and only for titles" || fail "tmdbx values: $(all)"
+body="$(curl -sS -H "$A" "$base/KasuMeta/Status")"
+[[ "$(json "d['CustomProviders'][0]['Usable'] and d['Sources']['name'][0] == 'tmdbx' and d['Providers']['tmdbx']['Requests'] > 0" <<<"$body")" == "True" \
+   && "$body" != *"$tmdb_key"* ]] \
+  && pass "status lists it in use, counts its requests and never shows its key" || fail "status: $body"
+put_config "$saved_config"
+trap - EXIT
+wait_cabin "d['Locales']['es-MX'].get('Name', {}).get('Source') == 'tmdb' and 'tmdbx' not in str(d)" \
+  && pass "removing it brings TMDB's titles back and drops its values" || fail "restore after tmdbx"
 
 echo "Scheduled tasks"
 tasks="$(curl -sS -H "$A" "$base/ScheduledTasks")"

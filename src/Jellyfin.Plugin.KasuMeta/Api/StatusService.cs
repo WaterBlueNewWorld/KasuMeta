@@ -51,7 +51,7 @@ public sealed class StatusService
             SearchIndex = _database.SearchIndexReady,
             TmdbConfigured = !string.IsNullOrWhiteSpace(config.TmdbApiKey),
             TvdbConfigured = !string.IsNullOrWhiteSpace(config.TvdbApiKey),
-            MetadataProviders = SourceRules.Usable(config).Where(s => s != MetadataSources.AniList).ToList(),
+            MetadataProviders = SourceRules.Usable(config).Where(s => s is MetadataSources.Tmdb or MetadataSources.Tvdb).ToList(),
             AniListEnabled = SourceRules.Usable(config).Contains(MetadataSources.AniList, StringComparer.Ordinal),
             Sources = SourceRules.Active(config),
             Queued = _queue.Pending,
@@ -70,6 +70,15 @@ public sealed class StatusService
                     e.LastFetch))
                 .ToList(),
             Providers = _stats.Snapshot(),
+            CustomProviders = (config.CustomProviders ?? [])
+                .Where(p => p is not null)
+                .Select(p => new CustomProviderStatus(
+                    p.Id?.Trim() ?? string.Empty,
+                    CustomProviderRules.DisplayName(p),
+                    p.Enabled,
+                    SourceRules.Usable(config).Contains(p.Id?.Trim() ?? string.Empty, StringComparer.Ordinal),
+                    CustomProviderRules.Problems(config, p)))
+                .ToList(),
         };
     }
 }

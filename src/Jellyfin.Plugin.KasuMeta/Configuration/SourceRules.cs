@@ -42,9 +42,9 @@ public static class MetadataCategories
     public static string OfImage(string imageType) => ImagePrefix + imageType;
 
     /// <summary>
-    /// Gets the providers that have data for a category, in the default order. Taglines come from
-    /// TMDB and TVDB only; AniList has no artwork KasuMeta localizes; no provider has localized
-    /// thumbs.
+    /// Gets the built-in providers that have data for a category, in the default order. Taglines
+    /// come from TMDB and TVDB only; AniList has no artwork KasuMeta localizes; no built-in
+    /// provider has localized thumbs.
     /// </summary>
     public static IReadOnlyList<string> Supported(string category) => category switch
     {
@@ -54,17 +54,30 @@ public static class MetadataCategories
         _ when category.StartsWith(ImagePrefix, StringComparison.Ordinal) => [MetadataSources.Tmdb, MetadataSources.Tvdb],
         _ => [],
     };
+
+    /// <summary>
+    /// Gets every provider that has data for a category: the built-in ones (<see cref="Supported(string)"/>),
+    /// then the valid custom providers that map it, in configuration order. A custom provider that
+    /// is turned off or lacks its key still counts, as TMDB without a key does: it stays in the
+    /// rules, and <see cref="SourceRules.Usable"/> leaves it out.
+    /// </summary>
+    public static IReadOnlyList<string> Supported(PluginConfiguration config, string category) =>
+        Supported(category, CustomProviderRules.Valid(config));
+
+    internal static IReadOnlyList<string> Supported(string category, IReadOnlyList<CustomProvider> custom) =>
+        [.. Supported(category), .. custom.Where(p => CustomProviderRules.Maps(p, category)).Select(p => p.Id.Trim())];
 }
 
 /// <summary>
 /// Which provider each category of metadata comes from (<see cref="PluginConfiguration.ProviderRules"/>),
 /// and which providers that makes KasuMeta query. A provider is queried when some category lists
-/// it and it is set up: TMDB and TVDB need their API key, AniList needs none.
+/// it and it is set up: TMDB and TVDB need their API key, AniList needs none, a custom provider
+/// must be valid, turned on, and have its key if it sends one.
 /// </summary>
 public static class SourceRules
 {
-    /// <summary>Gets every provider KasuMeta knows.</summary>
-    public static IReadOnlyList<string> AllSources { get; } = [MetadataSources.Tmdb, MetadataSources.Tvdb, MetadataSources.AniList];
+    /// <summary>Gets the providers built into KasuMeta.</summary>
+    public static IReadOnlyList<string> BuiltInSources { get; } = [MetadataSources.Tmdb, MetadataSources.Tvdb, MetadataSources.AniList];
 
     /// <summary>
     /// Gets each category's providers, in order, keeping only providers that support it. With no
@@ -80,11 +93,12 @@ public static class SourceRules
             .GroupBy(r => r.Category.Trim(), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
         var legacy = LegacyOrder(config);
+        var custom = CustomProviderRules.Valid(config);
 
         var result = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
         foreach (var category in MetadataCategories.All)
         {
-            var supported = MetadataCategories.Supported(category);
+            var supported = MetadataCategories.Supported(category, custom);
             IEnumerable<string> wanted = saved.TryGetValue(category, out var rule)
                 ? (rule.Providers ?? []).Select(p => (p ?? string.Empty).Trim().ToLowerInvariant())
                 : legacy;
@@ -97,7 +111,7 @@ public static class SourceRules
         return result;
     }
 
-    /// <summary>Whether a provider is set up: TMDB and TVDB need a key, AniList none.</summary>
+    /// <summary>Whether a provider is set up: TMDB and TVDB need a key, AniList none; custom ones see <see cref="CustomProviderRules.IsUsable"/>.</summary>
     public static bool IsConfigured(PluginConfiguration config, string source)
     {
         ArgumentNullException.ThrowIfNull(config);
@@ -106,7 +120,7 @@ public static class SourceRules
             MetadataSources.Tmdb => !string.IsNullOrWhiteSpace(config.TmdbApiKey),
             MetadataSources.Tvdb => !string.IsNullOrWhiteSpace(config.TvdbApiKey),
             MetadataSources.AniList => true,
-            _ => false,
+            _ => CustomProviderRules.IsUsable(config, source),
         };
     }
 
@@ -135,14 +149,31 @@ public static class SourceRules
     }
 
     /// <summary>
-    /// Gets a short text that changes exactly when what a fetch stores does (<see cref="Active"/>),
+    /// Gets a short text that changes exactly when what a fetch stores does (<see cref="Signature"/>),
     /// or null for the default of TMDB, with AniList filling names. It goes into each item's
     /// fetch snapshot, so a change of providers makes every item count as changed.
     /// </summary>
     public static string? Fingerprint(PluginConfiguration config)
     {
-        var text = Describe(Active(config));
+        var text = Signature(config);
         return text == DefaultDescription ? null : text;
+    }
+
+    /// <summary>
+    /// Gets the providers each category uses (<see cref="Describe"/> of <see cref="Active"/>), plus
+    /// the definition hash of each custom provider among them (<see cref="CustomProviderRules.Hash"/>):
+    /// editing a custom provider's URLs or paths changes it, editing its key or name doesn't.
+    /// </summary>
+    public static string Signature(PluginConfiguration config)
+    {
+        var active = Active(config);
+        var text = Describe(active);
+        var used = active.Values.SelectMany(v => v).ToHashSet(StringComparer.Ordinal);
+        var custom = CustomProviderRules.Valid(config)
+            .Where(p => used.Contains(p.Id.Trim()))
+            .OrderBy(p => p.Id.Trim(), StringComparer.Ordinal)
+            .Select(p => ";custom:" + p.Id.Trim() + "=" + CustomProviderRules.Hash(p));
+        return text + string.Concat(custom);
     }
 
     /// <summary>The canonical text of a rule set: <c>name=tmdb&gt;tvdb;overview=…</c>, categories in <see cref="MetadataCategories.All"/> order.</summary>

@@ -7,7 +7,8 @@ namespace Jellyfin.Plugin.KasuMeta.Fetching;
 
 /// <summary>
 /// Re-queues the whole library when an admin changes which providers each category comes from,
-/// or sets up a provider a category lists (<see cref="SourceRules.Active"/>). The queue isn't
+/// sets up a provider a category lists (<see cref="SourceRules.Active"/>), or edits the URLs or
+/// paths of a custom provider in use (<see cref="SourceRules.Signature"/>). The queue isn't
 /// forced: the fetcher compares each item's snapshot, which carries the provider choice, so only
 /// items fetched under another choice are fetched again. Saving the page without changing the
 /// choice queues nothing.
@@ -72,7 +73,7 @@ internal sealed class ProviderChangeService : IHostedService
         return queued;
     }
 
-    private static string Describe(PluginConfiguration config) => SourceRules.Describe(SourceRules.Active(config));
+    private static string Describe(PluginConfiguration config) => SourceRules.Signature(config);
 
     private void OnChanged(object? sender, PluginConfiguration config)
     {

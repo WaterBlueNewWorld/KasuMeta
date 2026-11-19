@@ -57,7 +57,7 @@ public sealed class CategoryMergeTests : IDisposable
 
     public CategoryMergeTests()
     {
-        _fetcher = new MetadataFetcher(_library, _db.Store, _tmdb, _tvdb, _aniList, _config, _db.Time, NullLogger<MetadataFetcher>.Instance);
+        _fetcher = new MetadataFetcher(_library, _db.Store, _tmdb, _tvdb, _aniList, new FakeCustomClient(), _config, _db.Time, NullLogger<MetadataFetcher>.Instance);
         _tmdb.Answer = _ => ShowTmdb;
         _tvdb.Answer = _ => ShowTvdb;
         _library.Add(FakeLibrary.WithIds(Show, ItemKind.Series, (ProviderNames.Tmdb, "209867"), (ProviderNames.Tvdb, "424536")));

@@ -94,4 +94,21 @@ public sealed class ProviderChangeServiceTests
         config.TvdbApiKey = "tvdb-key";
         return config;
     }
+
+    [Fact]
+    public async Task Editing_a_listed_custom_providers_mapping_queues_the_library_and_its_key_does_not()
+    {
+        var config = Keyed(Support.SampleProviders.Config(
+            [Support.SampleProviders.PerLocale()],
+            Support.SampleProviders.Rule("name", "myapi", "tmdb")));
+        _config.Current.CustomProviders = config.CustomProviders;
+        _config.Current.ProviderRules = config.ProviderRules;
+        await _service.StartAsync(CancellationToken.None);
+
+        config.CustomProviders[0].ApiKey = "rotated";
+        Assert.Equal(0, _service.Apply(config));
+
+        config.CustomProviders[0].NamePath = "data.name";
+        Assert.Equal(2, _service.Apply(config));
+    }
 }

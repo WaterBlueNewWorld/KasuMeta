@@ -26,13 +26,15 @@ info:
       the server has `FallbackToOriginalLanguage` on, even when `FallbackToBaseLanguage` is off.
       With nothing in any of them the field is absent.
     - **Sources:** the admin picks, per category (titles, overviews, taglines, genres, tags, each
-      image type), which providers (TMDB, TVDB, AniList) it comes from and in what order: for each
+      image type), which providers (TMDB, TVDB, AniList, or a custom provider the admin defined)
+      it comes from and in what order: for each
       locale the first one with a value wins and the next ones fill what it lacks, so a title TVDB
       lacks in Spanish comes from TMDB. For movies and series with an AniList id, AniList also
       brings romaji as `ja-Latn` (`zh-Latn`, `ko-Latn` for Chinese and Korean titles). Romaji is
       stored even when `ja-Latn` isn't among the enabled locales, so Search finds an anime by its
       romaji name from any locale; it's served only when `ja-Latn` itself is asked for. A manual
-      value beats them all.
+      value beats them all. A value from a custom provider has that provider's id as its
+      `Source` (lowercase letters, digits and dashes), so treat `Source` as an open set.
     - **Genres and tags:** lists of terms. TMDB names its genres in many languages; every other
       provider term is English, and the admin's dictionary (`Terms`) translates those at serve
       time (`Source: dictionary`; terms it lacks stay in English).
@@ -365,6 +367,31 @@ paths:
         "403": { $ref: "#/components/responses/NotAdmin" }
         "404":
           description: No such item in the library.
+  /KasuMeta/CustomProviders/Test:
+    post:
+      summary: "Admin: try a custom provider definition on one item"
+      description: >
+        Sends the definition's requests for one item (one locale at most) and returns what its
+        paths read, plus the raw response to write paths against. Stores nothing. The definition
+        is the configuration page's `CustomProvider` (saved or not); an empty `ApiKey` borrows
+        the saved provider's of the same id. Keys never come back: URLs and errors show `***`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CustomProviderTestRequest" }
+      responses:
+        "200":
+          description: Tried. `Problems`, `Note` or `Error` say what went wrong, if anything.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CustomProviderTestResult" }
+        "400":
+          description: No definition, or the item id isn't a GUID.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404":
+          description: No such item in the library.
   /KasuMeta/Items/ByTerm:
     get:
       summary: Find items by a genre or tag as overlays show it
@@ -558,7 +585,7 @@ components:
         Value: { type: string }
         Source:
           type: string
-          enum: [tmdb, tvdb, anilist, manual]
+          description: "`tmdb`, `tvdb`, `anilist`, `manual`, or the id of a custom provider the admin defined."
         ResolvedLocale:
           type: string
           description: The stored locale served; differs from the request after a fallback.
@@ -575,8 +602,8 @@ components:
           example: [Acción, Drama]
         Source:
           type: string
-          enum: [tmdb, tvdb, anilist, manual, dictionary]
           description: >
+            `tmdb`, `tvdb`, `anilist`, `manual`, `dictionary`, or the id of a custom provider.
             `dictionary`: the admin's dictionary translated some of the terms: the providers'
             English list, or English names a provider left in a localized list (TMDB keeps
             "Sci-Fi & Fantasy" in Spanish). Terms it lacks stay as they were.
@@ -602,7 +629,7 @@ components:
         Height: { type: integer, description: "Pixel height of the original, when known." }
         Source:
           type: string
-          enum: [tmdb, tvdb, anilist, manual]
+          description: "`tmdb`, `tvdb`, `anilist`, `manual`, or the id of a custom provider the admin defined."
         ResolvedLocale:
           type: string
           description: The stored locale served; differs from the request after a fallback.
@@ -611,7 +638,7 @@ components:
 
     KasuMetaStatus:
       type: object
-      required: [Version, SchemaVersion, SearchIndex, TmdbConfigured, TvdbConfigured, MetadataProviders, AniListEnabled, Sources, Queued, Items, RecentErrors, Providers]
+      required: [Version, SchemaVersion, SearchIndex, TmdbConfigured, TvdbConfigured, MetadataProviders, AniListEnabled, Sources, Queued, Items, RecentErrors, Providers, CustomProviders]
       properties:
         Version: { type: string }
         SchemaVersion: { type: integer }
@@ -622,7 +649,7 @@ components:
         TvdbConfigured: { type: boolean }
         MetadataProviders:
           type: array
-          description: The keyed providers queried (some category lists them and their key is set), usual first choice first. Empty when neither is.
+          description: The keyed built-in providers queried (some category lists them and their key is set), usual first choice first. Empty when neither is. Custom providers are in `CustomProviders`.
           items:
             type: string
             enum: [tmdb, tvdb]
@@ -634,10 +661,11 @@ components:
           description: >
             Per category (`name`, `overview`, `tagline`, `genres`, `tags`, `image:Primary`,
             `image:Logo`, `image:Backdrop`, `image:Thumb`), the providers its values come from,
-            first choice first, leaving out providers that aren't set up.
+            first choice first, leaving out providers that aren't set up. A custom provider
+            appears by its id.
           additionalProperties:
             type: array
-            items: { type: string, enum: [tmdb, tvdb, anilist] }
+            items: { type: string }
         Queued:
           type: integer
           description: Items waiting to be fetched; a backfill's progress.
@@ -648,8 +676,28 @@ components:
           items: { $ref: "#/components/schemas/FetchProblem" }
         Providers:
           type: object
-          description: Counters per provider (tmdb, tvdb, anilist) since the server started; a provider not used yet is absent.
+          description: Counters per provider (tmdb, tvdb, anilist, and custom providers by id) since the server started; a provider not used yet is absent.
           additionalProperties: { $ref: "#/components/schemas/ProviderCounters" }
+        CustomProviders:
+          type: array
+          description: The providers the admin defined, in configuration order. Never holds their keys.
+          items: { $ref: "#/components/schemas/CustomProviderStatus" }
+    CustomProviderStatus:
+      type: object
+      required: [Id, Name, Enabled, Usable, Problems]
+      properties:
+        Id:
+          type: string
+          description: The provider's id, the `Source` its values carry.
+        Name: { type: string }
+        Enabled: { type: boolean }
+        Usable:
+          type: boolean
+          description: "Queried: valid, turned on, with its key if it sends one, and listed by some category."
+        Problems:
+          type: array
+          description: What is wrong with its definition; empty when it is valid.
+          items: { type: string }
     ItemCounts:
       type: object
       required: [Total, Ok, Skipped, Error, Pending]
@@ -863,3 +911,84 @@ components:
           description: The localized name that matched, in the caller's locale when the item matched there.
         MatchedLocale:
           type: string
+    CustomProviderTestRequest:
+      type: object
+      required: [Provider, ItemId]
+      properties:
+        Provider:
+          type: object
+          description: >
+            A custom provider definition as the plugin configuration stores it (`Id`, `Name`,
+            `MovieUrl`, `SeriesUrl`, `SeasonUrl`, `EpisodeUrl`, `ApiKey`, `AuthPlacement`,
+            `AuthName`, `AuthValue`, `Headers`, `LocaleMode`, `LocaleHeader`, the `…Path`
+            fields, `ImageBaseUrl`, `Images`, `RequestsPerMinute`); see the README.
+        ItemId: { type: string, format: uuid }
+        Locale:
+          type: string
+          description: The locale to ask for in per-locale mode; absent, the first enabled locale.
+    CustomProviderTestResult:
+      type: object
+      required: [Problems, Requests, Values, BaseTerms, Images]
+      properties:
+        Problems:
+          type: array
+          description: What is wrong with the definition; when not empty, nothing was sent.
+          items: { type: string }
+        Note:
+          type: string
+          description: Why no request was sent for this item (no URL for its kind, a missing id).
+        Error:
+          type: string
+          description: The failure, if a request failed. Never holds the key.
+        Requests:
+          type: array
+          items: { $ref: "#/components/schemas/CustomProviderTestCall" }
+        Values:
+          type: array
+          description: Text values read (genres and tags as JSON lists), before locales are filtered.
+          items: { $ref: "#/components/schemas/CustomText" }
+        BaseTerms:
+          type: array
+          items: { $ref: "#/components/schemas/CustomTerms" }
+        Images:
+          type: array
+          items: { $ref: "#/components/schemas/CustomImage" }
+        OriginalLanguage: { type: string }
+        Raw:
+          type: string
+          description: The first response, cut to 16 KiB, keys hidden.
+    CustomProviderTestCall:
+      type: object
+      required: [Url, Found]
+      properties:
+        Url:
+          type: string
+          description: The URL sent, with the key replaced by `***`.
+        Locale: { type: string }
+        Found:
+          type: boolean
+          description: False when the provider answered 404 or the request failed.
+    CustomText:
+      type: object
+      required: [Locale, Field, Value]
+      properties:
+        Locale: { type: string }
+        Field: { type: string, enum: [name, overview, tagline, genres, tags] }
+        Value: { type: string }
+    CustomTerms:
+      type: object
+      required: [Field, Terms]
+      properties:
+        Field: { type: string, enum: [genres, tags] }
+        Terms:
+          type: array
+          items: { type: string }
+    CustomImage:
+      type: object
+      required: [Locale, ImageType, Url]
+      properties:
+        Locale: { type: string }
+        ImageType: { type: string, enum: [Primary, Logo, Backdrop, Thumb] }
+        Url: { type: string }
+        Width: { type: integer }
+        Height: { type: integer }

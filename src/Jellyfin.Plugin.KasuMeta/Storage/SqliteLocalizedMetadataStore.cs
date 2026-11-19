@@ -158,7 +158,7 @@ public sealed class SqliteLocalizedMetadataStore : ILocalizedMetadataStore
     }
 
     /// <inheritdoc />
-    public async Task<int> ReplaceProvidersAsync(
+    public Task<int> ReplaceProvidersAsync(
         Guid itemId,
         IReadOnlyCollection<string> sources,
         IReadOnlyCollection<LocalizedField> fields,
@@ -166,17 +166,44 @@ public sealed class SqliteLocalizedMetadataStore : ILocalizedMetadataStore
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(sources);
-        ArgumentNullException.ThrowIfNull(fields);
-        ArgumentNullException.ThrowIfNull(images);
         var owned = sources.ToHashSet(StringComparer.Ordinal);
         if (owned.Count == 0 || owned.Any(string.IsNullOrWhiteSpace))
         {
             throw new ArgumentException("At least one source, none empty.", nameof(sources));
         }
 
+        return ReplaceCoreAsync(itemId, owned, fields, images, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task<int> ReplaceAllProvidersAsync(
+        Guid itemId,
+        IReadOnlyCollection<LocalizedField> fields,
+        IReadOnlyCollection<LocalizedImage> images,
+        CancellationToken cancellationToken) =>
+        ReplaceCoreAsync(itemId, null, fields, images, cancellationToken);
+
+    /// <summary>
+    /// Replaces the unlocked rows of <paramref name="owned"/> sources, or with null of every
+    /// source but <see cref="MetadataSources.Manual"/>.
+    /// </summary>
+    private async Task<int> ReplaceCoreAsync(
+        Guid itemId,
+        HashSet<string>? owned,
+        IReadOnlyCollection<LocalizedField> fields,
+        IReadOnlyCollection<LocalizedImage> images,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        ArgumentNullException.ThrowIfNull(images);
+        bool Owns(string source) => owned?.Contains(source)
+                                    ?? (!string.IsNullOrWhiteSpace(source)
+                                        && source != MetadataSources.Manual
+                                        && source != MetadataSources.Dictionary);
+
         foreach (var f in fields)
         {
-            if (f.ItemId != itemId || !owned.Contains(f.Source) || f.Locked)
+            if (f.ItemId != itemId || !Owns(f.Source) || f.Locked)
             {
                 throw new ArgumentException("Every row must be an unlocked row of this item and one of the sources.", nameof(fields));
             }
@@ -187,7 +214,7 @@ public sealed class SqliteLocalizedMetadataStore : ILocalizedMetadataStore
 
         foreach (var i in images)
         {
-            if (i.ItemId != itemId || !owned.Contains(i.Source) || i.Locked)
+            if (i.ItemId != itemId || !Owns(i.Source) || i.Locked)
             {
                 throw new ArgumentException("Every row must be an unlocked row of this item and one of the sources.", nameof(images));
             }
@@ -208,6 +235,18 @@ public sealed class SqliteLocalizedMetadataStore : ILocalizedMetadataStore
             {
                 foreach (var table in new[] { "localized_field", "localized_image" })
                 {
+                    if (owned is null)
+                    {
+                        await using var deleteAll = connection.CreateCommand();
+                        deleteAll.Transaction = transaction;
+                        // Table comes from this class's own literals, never from input.
+                        deleteAll.CommandText = $"DELETE FROM {table} WHERE item_id = $item AND source <> $manual AND locked = 0;";
+                        deleteAll.Parameters.AddWithValue("$item", FormatId(itemId));
+                        deleteAll.Parameters.AddWithValue("$manual", MetadataSources.Manual);
+                        await deleteAll.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                        continue;
+                    }
+
                     foreach (var source in owned)
                     {
                         await using var delete = connection.CreateCommand();

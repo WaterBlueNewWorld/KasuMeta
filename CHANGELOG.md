@@ -6,6 +6,24 @@ the release's three parts plus `.0` (release 1.0.0 is plugin version 1.0.0.0).
 
 ## [Unreleased]
 
+### Added
+- **Custom providers:** the admin can define extra metadata providers on the plugin page: any
+  JSON REST API, matched to items by ids they already have (`{id:AniList}`, `{id:Imdb}`,
+  `{seriesId:Tmdb}`, `{season}`…), with its key in a header, a query parameter or the URL, and
+  a JSON path for each value (titles, overviews, taglines, genres, tags, English terms, original
+  language, posters, logos, backdrops, thumbnails). Languages come one request per locale or all
+  in one answer. Custom providers are picked per field like the built-in ones, and values from
+  them carry the provider's id as their `Source`. Presets give a starting point, and **Test** tries a
+  definition on one item without saving it (`POST /KasuMeta/CustomProviders/Test`, admins
+  only). See the README.
+- `Status.CustomProviders`: each custom provider's state and what is wrong with its definition.
+
+### Changed
+- `Source` in the API (`LocalizedValue`, `LocalizedList`, `LocalizedImageValue`, `Status.Sources`)
+  may now be a custom provider's id besides `tmdb`, `tvdb`, `anilist`, `manual` and `dictionary`:
+  treat it as an open set. Nothing changes for an install with no custom providers: updating
+  fetches nothing again.
+
 ## [1.3.0] - 2026-11-19
 
 Requires **Jellyfin 12.x** (built against 12.0, tested on 12.0 and 12.1). KasuMeta has **no

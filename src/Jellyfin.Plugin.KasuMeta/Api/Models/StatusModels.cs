@@ -21,8 +21,9 @@ public sealed class KasuMetaStatus
     public bool TvdbConfigured { get; set; }
 
     /// <summary>
-    /// Gets or sets the keyed providers queried (<c>tmdb</c>, <c>tvdb</c>): listed by some category
-    /// and with their key set. Empty when neither is.
+    /// Gets or sets the keyed built-in providers queried (<c>tmdb</c>, <c>tvdb</c>): listed by some
+    /// category and with their key set. Empty when neither is. Custom providers are in
+    /// <see cref="CustomProviders"/>.
     /// </summary>
     public IReadOnlyList<string> MetadataProviders { get; set; } = [];
 
@@ -32,7 +33,7 @@ public sealed class KasuMetaStatus
     /// <summary>
     /// Gets or sets, per category (<c>name</c>, <c>overview</c>, <c>tagline</c>, <c>genres</c>,
     /// <c>tags</c>, <c>image:Primary</c>, …), the providers its values come from, first choice
-    /// first, leaving out providers that aren't set up.
+    /// first, leaving out providers that aren't set up. A custom provider appears by its id.
     /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyList<string>> Sources { get; set; } = new Dictionary<string, IReadOnlyList<string>>();
 
@@ -50,7 +51,18 @@ public sealed class KasuMetaStatus
     /// <c>tvdb</c>, <c>anilist</c>); a provider not used yet is absent.
     /// </summary>
     public IReadOnlyDictionary<string, ProviderCounters> Providers { get; set; } = new Dictionary<string, ProviderCounters>();
+
+    /// <summary>Gets or sets the providers the admin defined, in configuration order. Never holds their keys.</summary>
+    public IReadOnlyList<CustomProviderStatus> CustomProviders { get; set; } = [];
 }
+
+/// <summary>One admin-defined provider's health.</summary>
+/// <param name="Id">The provider's id: the source its values carry.</param>
+/// <param name="Name">The name shown.</param>
+/// <param name="Enabled">Whether it is turned on.</param>
+/// <param name="Usable">Whether it is queried: valid, turned on, with its key if it sends one, and listed by some category.</param>
+/// <param name="Problems">What is wrong with its definition; empty when it is valid.</param>
+public sealed record CustomProviderStatus(string Id, string Name, bool Enabled, bool Usable, IReadOnlyList<string> Problems);
 
 /// <summary>Items per fetch outcome.</summary>
 /// <param name="Total">Every item with a fetch state.</param>

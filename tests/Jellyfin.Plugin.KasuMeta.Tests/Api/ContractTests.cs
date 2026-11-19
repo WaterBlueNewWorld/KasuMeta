@@ -102,6 +102,13 @@ public class ContractTests
     [InlineData("ItemCounts", typeof(ItemCounts))]
     [InlineData("FetchProblem", typeof(FetchProblem))]
     [InlineData("ProviderCounters", typeof(ProviderCounters))]
+    [InlineData("CustomProviderStatus", typeof(CustomProviderStatus))]
+    [InlineData("CustomProviderTestRequest", typeof(CustomProviderTestRequest))]
+    [InlineData("CustomProviderTestResult", typeof(CustomProviderTestResult))]
+    [InlineData("CustomProviderTestCall", typeof(CustomProviderTestCall))]
+    [InlineData("CustomText", typeof(Jellyfin.Plugin.KasuMeta.Providers.Custom.CustomText))]
+    [InlineData("CustomTerms", typeof(Jellyfin.Plugin.KasuMeta.Providers.Custom.CustomTerms))]
+    [InlineData("CustomImage", typeof(Jellyfin.Plugin.KasuMeta.Providers.Custom.CustomImage))]
     public void The_openapi_schema_lists_exactly_the_DTO_properties(string schema, Type type)
     {
         var properties = Spec()["components"]["schemas"][schema]["properties"];

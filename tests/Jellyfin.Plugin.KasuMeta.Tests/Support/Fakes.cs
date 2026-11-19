@@ -1,6 +1,8 @@
 using Jellyfin.Plugin.KasuMeta.Configuration;
 using Jellyfin.Plugin.KasuMeta.Library;
+using System.Text.Json;
 using Jellyfin.Plugin.KasuMeta.Providers.AniList;
+using Jellyfin.Plugin.KasuMeta.Providers.Custom;
 using Jellyfin.Plugin.KasuMeta.Providers.Tmdb;
 using Jellyfin.Plugin.KasuMeta.Providers.Tvdb;
 
@@ -72,6 +74,23 @@ internal sealed class FakeLibrary : ILibraryItemSource
 
     private static Dictionary<string, string> Ids(string? tmdb) =>
         tmdb is null ? [] : new Dictionary<string, string> { [ProviderNames.Tmdb] = tmdb };
+}
+
+/// <summary>
+/// Answers custom provider requests from a script keyed by the request's URL (JSON text, or
+/// null for 404), and records the requests.
+/// </summary>
+internal sealed class FakeCustomClient : ICustomProviderClient
+{
+    public List<CustomRequest> Calls { get; } = [];
+
+    public Func<CustomProvider, CustomRequest, string?> Answer { get; set; } = (_, _) => null;
+
+    public Task<JsonDocument?> GetAsync(CustomProvider provider, CustomRequest request, CancellationToken cancellationToken)
+    {
+        Calls.Add(request);
+        return Task.FromResult(Answer(provider, request) is { } json ? JsonDocument.Parse(json) : null);
+    }
 }
 
 /// <summary>Answers AniList lookups from a script and records the ids asked for.</summary>

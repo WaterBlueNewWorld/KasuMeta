@@ -5,6 +5,7 @@ using Jellyfin.Plugin.KasuMeta.Library;
 using Jellyfin.Plugin.KasuMeta.Localization;
 using Jellyfin.Plugin.KasuMeta.Providers;
 using Jellyfin.Plugin.KasuMeta.Providers.AniList;
+using Jellyfin.Plugin.KasuMeta.Providers.Custom;
 using Jellyfin.Plugin.KasuMeta.Providers.Tmdb;
 using Jellyfin.Plugin.KasuMeta.Providers.Tvdb;
 using Jellyfin.Plugin.KasuMeta.Storage;
@@ -65,6 +66,7 @@ public sealed class MetadataFetcher
     private readonly ITmdbClient _tmdb;
     private readonly ITvdbClient _tvdb;
     private readonly IAniListClient _aniList;
+    private readonly ICustomProviderClient _custom;
     private readonly IKasuMetaConfigProvider _config;
     private readonly TimeProvider _time;
     private readonly ILogger<MetadataFetcher> _logger;
@@ -75,6 +77,7 @@ public sealed class MetadataFetcher
         ITmdbClient tmdb,
         ITvdbClient tvdb,
         IAniListClient aniList,
+        ICustomProviderClient custom,
         IKasuMetaConfigProvider config,
         TimeProvider time,
         ILogger<MetadataFetcher> logger)
@@ -84,6 +87,7 @@ public sealed class MetadataFetcher
         _tmdb = tmdb;
         _tvdb = tvdb;
         _aniList = aniList;
+        _custom = custom;
         _config = config;
         _time = time;
         _logger = logger;
@@ -126,6 +130,7 @@ public sealed class MetadataFetcher
         TmdbTitle? tmdb = null;
         TvdbTitle? tvdb = null;
         IReadOnlyList<AniListTranslation>? aniList = null;
+        var custom = new Dictionary<string, CustomResult>(StringComparer.Ordinal);
         var outcomes = new Dictionary<string, Outcome>(StringComparer.Ordinal);
         foreach (var source in usable)
         {
@@ -138,8 +143,19 @@ public sealed class MetadataFetcher
                 case MetadataSources.Tvdb:
                     (outcome, tvdb) = await FetchTvdbAsync(item, cancellationToken).ConfigureAwait(false);
                     break;
-                default:
+                case MetadataSources.AniList:
                     (outcome, aniList) = await FetchAniListAsync(item, cancellationToken).ConfigureAwait(false);
+                    break;
+                default:
+                    CustomResult? result = null;
+                    (outcome, result) = CustomProviderRules.Find(config, source) is { } provider
+                        ? await FetchCustomAsync(item, provider, enabled, cancellationToken).ConfigureAwait(false)
+                        : (Outcome.Found, null);
+                    if (result is not null)
+                    {
+                        custom[source] = result;
+                    }
+
                     break;
             }
 
@@ -156,7 +172,10 @@ public sealed class MetadataFetcher
         }
 
         // The original language is known only now, and decides which locales are kept.
-        var original = item.OriginalLanguage ?? tmdb?.OriginalLanguage ?? tvdb?.OriginalLanguage;
+        var original = item.OriginalLanguage
+                       ?? tmdb?.OriginalLanguage
+                       ?? tvdb?.OriginalLanguage
+                       ?? usable.Select(s => custom.GetValueOrDefault(s)?.OriginalLanguage).FirstOrDefault(l => l is not null);
         var rows = new Dictionary<string, (IReadOnlyList<LocalizedField> Fields, IReadOnlyList<LocalizedImage> Images)>(StringComparer.Ordinal);
         if (tmdb is not null)
         {
@@ -192,6 +211,11 @@ public sealed class MetadataFetcher
         if (aniList is not null)
         {
             rows[MetadataSources.AniList] = (ToAniListFields(item.Id, aniList, enabled, original), []);
+        }
+
+        foreach (var (source, result) in custom)
+        {
+            rows[source] = ToCustomRows(item.Id, source, result, enabled, original);
         }
 
         await StoreAsync(itemId, rules, outcomes, rows, cancellationToken).ConfigureAwait(false);
@@ -316,6 +340,39 @@ public sealed class MetadataFetcher
                 return new LocalizedImage(itemId, v.Locale, v.Key, v.Value, MetadataSources.Tvdb, Width: image.Width, Height: image.Height);
             })
             .ToList();
+    }
+
+    /// <summary>
+    /// Turns a custom provider's values into rows. Values go through <see cref="Spread"/>, so a
+    /// bare-language value (<c>{language}</c> requests, <c>es</c> translations) reaches every
+    /// enabled locale of its language that has none of its own; English genres and tags become
+    /// base terms (<see cref="BaseTermsLocale"/>).
+    /// </summary>
+    internal static (IReadOnlyList<LocalizedField> Fields, IReadOnlyList<LocalizedImage> Images) ToCustomRows(
+        Guid itemId,
+        string source,
+        CustomResult result,
+        IReadOnlyCollection<string> enabledLocales,
+        string? originalLanguage = null)
+    {
+        var baseFields = result.BaseTerms.Select(t => t.Field).ToHashSet(StringComparer.Ordinal);
+        var fields = Spread(result.Texts.Select(t => (t.Locale, Key: t.Field, t.Value)), enabledLocales, originalLanguage)
+            .Where(v => !(v.Locale == BaseTermsLocale && baseFields.Contains(v.Key)))
+            .Select(v => new LocalizedField(itemId, v.Locale, v.Key, v.Value, source))
+            .Concat(result.BaseTerms.SelectMany(t => BaseTerms(itemId, t.Field, t.Terms, source)))
+            .ToList();
+
+        var byKey = result.Images
+            .GroupBy(i => (i.Locale, i.ImageType))
+            .ToDictionary(g => g.Key, g => g.First());
+        var images = Spread(byKey.Values.Select(i => (i.Locale, Key: i.ImageType, Value: i.Url)), enabledLocales, originalLanguage)
+            .Select(v =>
+            {
+                var image = byKey[(v.Source, v.Key)];
+                return new LocalizedImage(itemId, v.Locale, v.Key, v.Value, source, Width: image.Width, Height: image.Height);
+            })
+            .ToList();
+        return (fields, images);
     }
 
     /// <summary>
@@ -476,7 +533,11 @@ public sealed class MetadataFetcher
         PluginConfiguration config,
         IReadOnlyList<string> usable)
     {
-        var snapshot = item.FetchSnapshot(includeTvdb: usable.Contains(MetadataSources.Tvdb, StringComparer.Ordinal));
+        var seriesKeys = CustomProviderRules.Valid(config)
+            .Where(p => usable.Contains(p.Id.Trim(), StringComparer.Ordinal))
+            .SelectMany(CustomProviderRules.SeriesIdKeys)
+            .Distinct(StringComparer.Ordinal);
+        var snapshot = item.FetchSnapshot(includeTvdb: usable.Contains(MetadataSources.Tvdb, StringComparer.Ordinal), seriesKeys);
         if (SourceRules.Fingerprint(config) is not { } fingerprint)
         {
             return snapshot;
@@ -542,8 +603,8 @@ public sealed class MetadataFetcher
     /// <summary>
     /// Writes the per-category merge of every provider. A provider that failed this time keeps
     /// the unlocked rows it had, so a TVDB outage doesn't hand its fields to TMDB until the retry;
-    /// a provider that is no longer listed or set up, found nothing or no longer applies loses
-    /// its rows.
+    /// a provider that is no longer listed or set up (or, custom, no longer defined), found
+    /// nothing or no longer applies loses its rows.
     /// </summary>
     private async Task StoreAsync(
         Guid itemId,
@@ -579,7 +640,7 @@ public sealed class MetadataFetcher
             .ToHashSet();
         fields = fields.Where(f => f.Source != MetadataSources.AniList || !manual.Contains((f.Locale, f.Field))).ToList();
         await _store
-            .ReplaceProvidersAsync(itemId, SourceRules.AllSources, fields, images, cancellationToken)
+            .ReplaceAllProvidersAsync(itemId, fields, images, cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -722,6 +783,61 @@ public sealed class MetadataFetcher
         catch (Exception ex) when (IsProviderFailure(ex, cancellationToken))
         {
             return (Outcome.Failed("AniList: " + ex.Message), null);
+        }
+    }
+
+    /// <summary>
+    /// A custom provider by the ids its URL template names: one request per locale (or language)
+    /// in <c>per-locale</c> mode, one in <c>single</c> mode. A locale it answers 404 for is left
+    /// out; 404 for all of them means it doesn't know the title. Any other failure fails the
+    /// provider as a whole, so it keeps the rows it had.
+    /// </summary>
+    private async Task<(Outcome Outcome, CustomResult? Result)> FetchCustomAsync(
+        LibraryItemInfo item,
+        CustomProvider provider,
+        IReadOnlyCollection<string> enabled,
+        CancellationToken cancellationToken)
+    {
+        var name = CustomProviderRules.DisplayName(provider);
+        var plan = CustomRequestPlanner.Plan(provider, item, GenreLocales(enabled, item.OriginalLanguage));
+        if (plan.Note is { } note)
+        {
+            return (Outcome.Skip(note), null);
+        }
+
+        var documents = new List<JsonDocument>(plan.Requests.Count);
+        try
+        {
+            var responses = new List<(string? Locale, JsonElement Root)>(plan.Requests.Count);
+            foreach (var request in plan.Requests)
+            {
+                if (await _custom.GetAsync(provider, request, cancellationToken).ConfigureAwait(false) is { } document)
+                {
+                    documents.Add(document);
+                    responses.Add((request.Locale, document.RootElement));
+                }
+            }
+
+            if (responses.Count == 0)
+            {
+                return (Outcome.Skip($"{name} has no such title (404)"), null);
+            }
+
+            var result = CustomResponseMapper.Map(provider, responses);
+            return result.IsEmpty
+                ? (Outcome.Skip($"{name}: nothing at the configured paths"), null)
+                : (Outcome.Found, result);
+        }
+        catch (Exception ex) when (IsProviderFailure(ex, cancellationToken))
+        {
+            return (Outcome.Failed(ex.Message.StartsWith(name, StringComparison.Ordinal) ? ex.Message : name + ": " + ex.Message), null);
+        }
+        finally
+        {
+            foreach (var document in documents)
+            {
+                document.Dispose();
+            }
         }
     }
 

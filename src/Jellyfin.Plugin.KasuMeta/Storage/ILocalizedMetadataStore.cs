@@ -58,6 +58,19 @@ public interface ILocalizedMetadataStore
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// Like <see cref="ReplaceProvidersAsync"/> for every provider at once, including custom ones
+    /// and any no longer configured: replaces, in one transaction, every unlocked row of the item
+    /// whose source isn't <see cref="MetadataSources.Manual"/> with <paramref name="fields"/> and
+    /// <paramref name="images"/>. Manual and locked rows (and uploaded images) stay.
+    /// </summary>
+    /// <returns>How many rows were written.</returns>
+    Task<int> ReplaceAllProvidersAsync(
+        Guid itemId,
+        IReadOnlyCollection<LocalizedField> fields,
+        IReadOnlyCollection<LocalizedImage> images,
+        CancellationToken cancellationToken);
+
+    /// <summary>
     /// Gets every item's stored rows of one list field (<see cref="MetadataFields.ListFields"/>),
     /// in every locale: what finding items by a genre or tag works on.
     /// </summary>

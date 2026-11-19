@@ -4,6 +4,7 @@ using Jellyfin.Plugin.KasuMeta.Fetching;
 using Jellyfin.Plugin.KasuMeta.Library;
 using Jellyfin.Plugin.KasuMeta.Providers;
 using Jellyfin.Plugin.KasuMeta.Providers.AniList;
+using Jellyfin.Plugin.KasuMeta.Providers.Custom;
 using Jellyfin.Plugin.KasuMeta.Providers.Tmdb;
 using Jellyfin.Plugin.KasuMeta.Providers.Tvdb;
 using Jellyfin.Plugin.KasuMeta.Storage;
@@ -45,6 +46,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<ITmdbClient, TmdbClient>();
         serviceCollection.AddSingleton<ITvdbClient, TvdbClient>();
         serviceCollection.AddSingleton<IAniListClient, AniListClient>();
+        serviceCollection.AddSingleton<ICustomProviderClient, CustomProviderClient>();
 
         // Library, fetching, API. The scheduled tasks (Tasks/) need no registration: Jellyfin
         // finds IScheduledTask types in plugin assemblies and builds them from this container.
@@ -59,5 +61,6 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<SearchService>();
         serviceCollection.AddSingleton<TermItemsService>();
         serviceCollection.AddSingleton<StatusService>();
+        serviceCollection.AddSingleton<CustomProviderTester>();
     }
 }
