@@ -184,6 +184,23 @@ public class TvdbClientTests
         Assert.Equal("https://a/a.jpg", Assert.Single(images).Url);
     }
 
+    [Fact]
+    public void The_largest_artwork_wins_and_the_score_only_breaks_ties()
+    {
+        var types = new Dictionary<int, string> { [2] = "Primary" };
+        TvdbArtwork Art(string image, double score, int width, int height) =>
+            new() { Image = image, Score = score, Language = "jpn", Type = 2, Width = width, Height = height };
+
+        var images = TvdbClient.MapImages(
+            [
+                Art("https://a/small.jpg", 100_000, 680, 1000),
+                Art("https://a/large.jpg", 1, 1000, 1500),
+            ],
+            types);
+
+        Assert.Equal("https://a/large.jpg", Assert.Single(images).Url);
+    }
+
     [Theory]
     [InlineData("eng", "en")]
     [InlineData("SPA", "es")]

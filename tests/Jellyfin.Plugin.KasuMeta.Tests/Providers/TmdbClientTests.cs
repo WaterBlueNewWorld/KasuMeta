@@ -181,6 +181,32 @@ public class TmdbClientTests
         Assert.Equal("https://image.tmdb.org/t/p/original/a.jpg", Assert.Single(images).Url);
     }
 
+    [Fact]
+    public void The_largest_image_wins_and_votes_only_break_ties()
+    {
+        // Even the Student Council Has Its Holes! (TMDB 283938): its Japanese posters on
+        // 2026-12-08. The one with votes was chosen before, though the largest has none.
+        var response = new TmdbImagesResponse
+        {
+            Posters =
+            [
+                new TmdbImageEntry { Language = "ja", FilePath = "/n7C1.jpg", Width = 1299, Height = 1948, VoteAverage = 1.75, VoteCount = 2 },
+                new TmdbImageEntry { Language = "ja", FilePath = "/beOF.jpg", Width = 966, Height = 1382 },
+                new TmdbImageEntry { Language = "ja", FilePath = "/oY15.jpg", Width = 1753, Height = 2475 },
+                new TmdbImageEntry { Language = "ja", FilePath = "/eQ6b.jpg", Width = 1366, Height = 1948 },
+                // Same size: the votes decide.
+                new TmdbImageEntry { Language = "en", FilePath = "/low.jpg", Width = 2000, Height = 3000, VoteAverage = 1, VoteCount = 1 },
+                new TmdbImageEntry { Language = "en", FilePath = "/high.jpg", Width = 2000, Height = 3000, VoteAverage = 5, VoteCount = 1 },
+            ],
+        };
+
+        var images = TmdbClient.MapImages(response);
+
+        Assert.Equal(
+            ["https://image.tmdb.org/t/p/original/high.jpg", "https://image.tmdb.org/t/p/original/oY15.jpg"],
+            images.Select(i => i.Url));
+    }
+
     // ---- Mapping rules TMDB data doesn't happen to cover ----
 
     [Fact]

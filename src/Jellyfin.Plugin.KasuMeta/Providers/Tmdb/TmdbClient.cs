@@ -304,11 +304,14 @@ public sealed class TmdbClient : ITmdbClient, IDisposable
             .Select(x => (x.Type, x.Entry, Locale: LocaleFromTmdb(x.Entry.Language, x.Entry.Region)))
             .Where(x => x.Locale is not null)
             .GroupBy(x => (x.Locale, x.Type))
+            // The largest image wins; votes only break ties (the KasuVideo owner's rule): a
+            // small poster with one vote used to beat a large one nobody had voted on. Vector
+            // logos come last, since few clients draw SVG.
             .Select(g => g
                 .OrderBy(x => x.Entry.FilePath!.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(x => (long)x.Entry.Width * x.Entry.Height)
                 .ThenByDescending(x => x.Entry.VoteAverage)
                 .ThenByDescending(x => x.Entry.VoteCount)
-                .ThenByDescending(x => x.Entry.Width)
                 .ThenBy(x => x.Entry.FilePath, StringComparer.Ordinal)
                 .First())
             .Select(x => new TmdbImage(x.Locale!, x.Type, ImageBase + x.Entry.FilePath, x.Entry.Width, x.Entry.Height))
