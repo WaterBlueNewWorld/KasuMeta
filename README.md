@@ -30,7 +30,13 @@ removing the plugin leaves the server as it was.
 - **Translated genres and tags:** TMDB's own genre names per language, and an admin dictionary
   that translates every other (English) genre and tag for the whole library at once.
 - **Localized artwork:** posters, logos and backdrops per language and region (a Mexican poster
-  is not a Spanish one).
+  is not a Spanish one). Among a language's images the largest wins; votes only break ties.
+- **Picking images:** administrators see every image the providers offer for an item (TMDB's
+  full list, and TheTVDB and Fanart when Jellyfin's plugins for them are installed, with no key
+  of KasuMeta's own) with size, language and votes, and pick one; it's kept like a link.
+- **Images at the size a client asks for:** uploaded files and images from hosts other than TMDB
+  are fetched once and served resized by Jellyfin's own image processor, so no grid loads an
+  original.
 - **Fallback per field:** `es-MX` falls back to `es-ES` when TMDB has a Spanish overview but no
   Mexican one. Scripts never stand in for each other: Traditional and Simplified Chinese stay
   apart, and so do romaji (`ja-Latn`) and Japanese script.
@@ -136,13 +142,16 @@ JSON is PascalCase, as everywhere in Jellyfin, and empty fields are left out. Th
 | `POST /KasuMeta/Items/{itemId}/Refresh` | Admin: re-fetch an item from its providers |
 | `PUT /KasuMeta/Items/{itemId}/{locale}/Images/{type}` | Admin: upload an image file (multipart `file`, JPEG/PNG/WebP/GIF, at most 10 MB) |
 | `GET /KasuMeta/Items/{itemId}/{locale}/Images/{type}` | An uploaded image file (overlays point here when `Uploaded` is true) |
+| `GET /KasuMeta/Items/{itemId}/{locale}/Images/{type}/Served?maxWidth=342` | An uploaded file or a link to a host other than TMDB, at the size asked (overlays' `Served`) |
+| `GET /KasuMeta/Items/{itemId}/{locale}/Images/{type}/Candidates` | Admin: every image the providers offer for an item and type, to pick from |
+| `GET /KasuMeta/Images/Candidates/{token}` | Admin: a candidate's thumbnail when its provider has none |
 | `GET /KasuMeta/Terms?kind=genre&locale=es` | Admin: the genre or tag dictionary for a language, with the terms in use |
 | `PUT /KasuMeta/Terms/{kind}/{locale}` | Admin: set or remove dictionary translations |
 
 How a client uses it:
 1. Call `Info` after sign-in. If it's a 404, keep to Jellyfin's own fields. `Info.Features`
    (`text`, `images`, `search`, `overrides`, `genres`, `tags`, `uploads`, `terms`,
-   `original-language`, `browse`) says what this build serves.
+   `original-language`, `browse`, `candidates`) says what this build serves.
 2. Load items from Jellyfin as usual, then ask `Items/Batch` for the same ids in the user's
    locale, and show the localized values where there are some. `ResolvedLocale` says which
    locale each value really came from.
@@ -155,6 +164,9 @@ The admin routes need an administrator's token or an API key. A manual value is 
 default. Genres and tags are sent as `Values` lists. Sending `null` for a field or image removes
 it (an uploaded file too), and the provider's value comes back on the re-fetch that follows. An
 uploaded image's `Url` is relative to the server's base URL and is fetched with the user's token.
+An image with `Served` (an uploaded file, or a link to a host other than TMDB) is best fetched
+there with `&maxWidth=`, also with the user's token. To pick an image, list the item's
+`Candidates` and store one as a link, with its `Width` and `Height`.
 
 ## Building
 

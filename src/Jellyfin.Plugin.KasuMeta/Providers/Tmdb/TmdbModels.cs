@@ -20,6 +20,23 @@ public sealed record TmdbTranslation(string Locale, string? Title, string? Overv
 /// <param name="Height">Pixel height of the original.</param>
 public sealed record TmdbImage(string Locale, string ImageType, string Url, int Width, int Height);
 
+/// <summary>One image TMDB has for a title, before any is chosen: what an admin picks from.</summary>
+/// <param name="ImageType">One of the <c>LocalizedImageTypes</c>.</param>
+/// <param name="Url">The original file's absolute URL.</param>
+/// <param name="Width">Pixel width.</param>
+/// <param name="Height">Pixel height.</param>
+/// <param name="Language">Two-letter language of the text in the image; null for none.</param>
+/// <param name="VoteAverage">TMDB's average vote.</param>
+/// <param name="VoteCount">How many votes.</param>
+public sealed record TmdbImageOffer(
+    string ImageType,
+    string Url,
+    int Width,
+    int Height,
+    string? Language,
+    double VoteAverage,
+    int VoteCount);
+
 /// <summary>A TMDB genre: its id, and its name in the language asked for.</summary>
 /// <param name="Id">TMDB's genre id (the same in every language).</param>
 /// <param name="Name">The name.</param>

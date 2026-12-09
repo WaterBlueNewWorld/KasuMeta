@@ -6,6 +6,28 @@ the release's three parts plus `.0` (release 1.0.0 is plugin version 1.0.0.0).
 
 ## [Unreleased]
 
+### Added
+- **Picking images (admins):** `GET /KasuMeta/Items/{itemId}/{locale}/Images/{type}/Candidates`
+  lists every image the providers offer for an item and type, to pick from: TMDB's full list
+  for the title (all languages, before KasuMeta keeps one per language) and whatever Jellyfin's
+  installed image providers offer, so TheTVDB and Fanart come with their Jellyfin plugins and
+  need no key of KasuMeta's own. Each with its size, language, votes, provider and a thumbnail
+  (never the original); a file two providers offer is listed once; the largest first. A pick
+  is stored like a link, so the lock and "back to the provider's" work unchanged.
+- A manual image's `Width` and `Height` can be sent with its link, so the admin view shows its
+  size.
+- **Images at the size asked:** an uploaded file and a link to a host other than TMDB are
+  served by `…/Images/{type}/Served?maxWidth=`, resized by Jellyfin's own image processor; a
+  link is fetched once (from public addresses only, at most 20 MiB) and kept beside the
+  database. Overlays point there in a new `Served` property.
+- `Info.Features` adds `candidates`.
+
+### Changed
+- **The automatic image choice prefers the largest image.** Among a language's posters, logos
+  and backdrops, TMDB's choice ranked by votes and TVDB's by score, so a small poster with one
+  vote beat a large one nobody had voted on. The largest now wins, and votes only break ties.
+  Images an admin picked or locked stay as they are; the others change on their next refresh.
+
 ## [1.3.0] - 2026-11-19
 
 Requires **Jellyfin 12.x** (built against 12.0, tested on 12.0 and 12.1). KasuMeta has **no

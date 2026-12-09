@@ -37,6 +37,13 @@ public sealed class BatchRequest
 /// <param name="ResolvedLocale">The stored locale served (see <see cref="LocalizedValue.ResolvedLocale"/>).</param>
 /// <param name="Locked">Whether an admin locked it against provider updates.</param>
 /// <param name="Uploaded">Whether it is a file an admin uploaded (served by KasuMeta itself).</param>
+/// <param name="Served">
+/// For an uploaded file and for a link to a host other than TMDB (which sizes its own images):
+/// the path of KasuMeta's route that serves it at the size asked, relative to the server's base
+/// URL with no leading slash (<c>KasuMeta/Items/{id}/{locale}/Images/{type}/Served?v=…</c>); add
+/// <c>&amp;maxWidth=</c> and fetch it with the client's token, so no grid loads an original. A
+/// link is fetched once and kept. Null for TMDB. Since feature <c>candidates</c>.
+/// </param>
 public sealed record LocalizedImageValue(
     string Url,
     int? Width,
@@ -44,7 +51,8 @@ public sealed record LocalizedImageValue(
     string Source,
     string ResolvedLocale,
     bool Locked,
-    bool Uploaded = false);
+    bool Uploaded = false,
+    string? Served = null);
 
 /// <summary>One localized value, with where it came from.</summary>
 /// <param name="Value">The text.</param>

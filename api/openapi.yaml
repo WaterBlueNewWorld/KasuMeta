@@ -37,12 +37,21 @@ info:
       provider term is English, and the admin's dictionary (`Terms`) translates those at serve
       time (`Source: dictionary`; terms it lacks stay in English).
     - **Images:** localized art from the providers (posters as `Primary`, `Logo`, `Backdrop`),
-      chosen per locale: raster before SVG, then by votes. `Url` is the original file; TMDB serves
+      chosen per locale: raster before SVG, then the largest; votes only break ties. `Url` is the
+      original file; TMDB serves
       smaller copies at the same path with `/original/` replaced by `/w342/`, `/w500/` or `/w780/`
       (logos: `/w300/`, `/w500/`), with `Access-Control-Allow-Origin: *`. Textless art isn't
       localized, so it's left to Jellyfin's own images. An image an admin uploaded has
       `Uploaded: true` and a `Url` relative to the server's base URL, fetched with the client's
-      Jellyfin token.
+      Jellyfin token. Since feature `candidates`, an uploaded file and a link to any host but TMDB
+      also have `Served`: KasuMeta's route that serves it at the size asked (`&maxWidth=`), a
+      link fetched once and kept, so no grid loads an original.
+    - **Picking images (admins, feature `candidates`):** `Items/{itemId}/{locale}/Images/{imageType}/Candidates`
+      lists every image the providers offer for an item and type: TMDB's full list and whatever
+      Jellyfin's installed image providers offer (TheTVDB, Fanart), largest first, with size,
+      language, votes and a thumbnail. A pick is stored the way a link is (`PUT Items/{itemId}/{locale}`
+      with `Images: {type: {Url, Locked, Width, Height}}`), so the lock and "back to the
+      provider's" work unchanged.
     - **Items by genre or tag:** `Items/ByTerm` finds the items whose genres or tags, exactly as
       an overlay serves them in the caller's locale, hold a name ("Terror" for a Spanish user,
       where Jellyfin's own genre is "Horror"). Jellyfin's item queries know only its own names,
@@ -288,6 +297,109 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404":
           description: No uploaded file for that item, locale and type, or the item isn't visible to the caller.
+  /KasuMeta/Items/{itemId}/{locale}/Images/{imageType}/Candidates:
+    parameters:
+      - { $ref: "#/components/parameters/ItemId" }
+      - name: locale
+        in: path
+        required: true
+        description: The locale being edited. Its stored link is marked `Current`; its language comes first in `Languages`.
+        schema: { type: string, example: ja-JP }
+      - name: imageType
+        in: path
+        required: true
+        description: Any casing.
+        schema: { type: string, enum: [Primary, Logo, Backdrop, Thumb] }
+    get:
+      summary: "Admin: the images to pick from for one item, locale and type"
+      description: >
+        Every image the providers offer: TMDB's full list for the title (all languages, before
+        KasuMeta's own choice keeps one per language; when a TMDB key is set) and whatever
+        Jellyfin's installed image providers offer (its TMDb, and TheTVDB or Fanart when their
+        plugins are installed; KasuMeta needs no key for those). A file two providers offer is
+        listed once. Largest first, then by votes, as the automatic choice ranks them. Store a
+        pick with `PUT Items/{itemId}/{locale}` (`Images: {type: {Url, Locked, Width, Height}}`).
+        Feature `candidates`.
+      responses:
+        "200":
+          description: The candidates; `Images` is empty when no provider offers any.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageCandidateList" }
+        "400":
+          description: Bad locale or image type.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404":
+          description: No such item in the library.
+  /KasuMeta/Images/Candidates/{token}:
+    get:
+      summary: "Admin: a candidate's thumbnail, for a provider that has none"
+      description: >
+        What a candidate's relative `ThumbnailUrl` points at: the image fetched once and resized.
+        Tokens last an hour and stand only for candidates KasuMeta listed, never for an address a
+        client names.
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+        - name: maxWidth
+          in: query
+          description: The widest the copy may be (16 to 4096; 360 when absent).
+          schema: { type: integer }
+      responses:
+        "200":
+          description: The image.
+          content:
+            image/webp: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/NotAdmin" }
+        "404":
+          description: Unknown or expired token, or the image couldn't be fetched.
+  /KasuMeta/Items/{itemId}/{locale}/Images/{imageType}/Served:
+    parameters:
+      - { $ref: "#/components/parameters/ItemId" }
+      - name: locale
+        in: path
+        required: true
+        description: The stored locale (an overlay's `ResolvedLocale`).
+        schema: { type: string, example: es-MX }
+      - name: imageType
+        in: path
+        required: true
+        description: Any casing.
+        schema: { type: string, enum: [Primary, Logo, Backdrop, Thumb] }
+    get:
+      summary: A stored image at the size asked
+      description: >
+        What an overlay's `Served` points at, for anyone who may see the item: an uploaded file,
+        or a link to a host other than TMDB (TMDB sizes its own), fetched once from a public
+        address (at most 20 MiB, JPEG, PNG, WebP or GIF) and kept. Resized by Jellyfin's own image
+        processor. Carries an `ETag` per size and answers `If-None-Match` with 304. Feature
+        `candidates`.
+      parameters:
+        - name: maxWidth
+          in: query
+          description: The widest the copy may be (16 to 4096). Without it, the original.
+          schema: { type: integer }
+      responses:
+        "200":
+          description: The image.
+          content:
+            image/webp: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+            image/gif: { schema: { type: string, format: binary } }
+        "304":
+          description: Unchanged since the ETag sent.
+        "400":
+          description: Bad locale or image type.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: Nothing KasuMeta serves stored there (no image, a TMDB link, or an image that couldn't be fetched), or the item isn't visible to the caller.
   /KasuMeta/Terms:
     get:
       summary: "Admin: the genre or tag dictionary for one locale"
@@ -491,7 +603,7 @@ components:
           description: What this build serves. Unknown values are to be ignored.
           items:
             type: string
-            enum: [text, images, search, overrides, genres, tags, uploads, terms, original-language, browse]
+            enum: [text, images, search, overrides, genres, tags, uploads, terms, original-language, browse, candidates]
     BatchRequest:
       type: object
       required: [ItemIds, Locale]
@@ -598,6 +710,14 @@ components:
         Uploaded:
           type: boolean
           description: A file an admin uploaded, served by KasuMeta (send the Jellyfin token).
+        Served:
+          type: string
+          description: >
+            For an uploaded file and a link to any host but TMDB: the path of KasuMeta's route
+            that serves it at the size asked (`Items/{itemId}/{locale}/Images/{imageType}/Served`),
+            relative to the server's base URL with no leading slash. Add `&maxWidth=` and send the
+            Jellyfin token. Absent for TMDB. Feature `candidates`.
+          example: KasuMeta/Items/5b8f…/ja-JP/Images/Primary/Served?v=1765170000
         Width: { type: integer, description: "Pixel width of the original, when known." }
         Height: { type: integer, description: "Pixel height of the original, when known." }
         Source:
@@ -769,12 +889,61 @@ components:
           maxLength: 2048
           description: >
             Absolute http(s) URL. Only `image.tmdb.org` URLs can be resized by swapping
-            `/original/`; serve other hosts as they are. Width and Height are not known for manual
-            images. To store a file instead, upload it with `PUT Items/{itemId}/{locale}/Images/{imageType}`.
+            `/original/`; for other hosts use the overlay's `Served`. To store a file instead,
+            upload it with `PUT Items/{itemId}/{locale}/Images/{imageType}`.
         Locked:
           type: boolean
           default: true
+        Width:
+          type: integer
+          minimum: 1
+          maximum: 100000
+          description: The image's pixel width, when the client knows it (a picked candidate). Optional.
+        Height:
+          type: integer
+          minimum: 1
+          maximum: 100000
+          description: The image's pixel height; see Width.
 
+    ImageCandidateList:
+      type: object
+      required: [ItemId, Locale, ImageType, Images, Providers, Languages]
+      properties:
+        ItemId: { type: string, description: The dashless item id. }
+        Locale: { type: string, description: The normalized locale asked for. }
+        ImageType: { type: string, enum: [Primary, Logo, Backdrop, Thumb] }
+        Images:
+          type: array
+          description: Largest first, then by votes; a file two providers offer is listed once.
+          items: { $ref: "#/components/schemas/ImageCandidate" }
+        Providers:
+          type: array
+          description: The providers that offered any, the most first.
+          items: { type: string, example: TheTVDB }
+        Languages:
+          type: array
+          description: The candidates' languages, the locale's own first, then "" (no text in the image), then the rest by code.
+          items: { type: string, example: ja }
+    ImageCandidate:
+      type: object
+      required: [Url, ThumbnailUrl, Provider, Current]
+      properties:
+        Url:
+          type: string
+          description: The original file's absolute URL; store it as the pick.
+        ThumbnailUrl:
+          type: string
+          description: >
+            A small copy for the picker, never the original: absolute (TMDB at a small size, or
+            the provider's thumbnail), or for a provider with none the path of
+            `Images/Candidates/{token}` relative to the server's base URL (send the token).
+        Width: { type: integer, description: "Pixel width, when known." }
+        Height: { type: integer, description: "Pixel height, when known." }
+        Language: { type: string, description: "Two-letter language of the text in the image; absent for none." }
+        VoteAverage: { type: number, description: "The provider's rating of the image, if any." }
+        VoteCount: { type: integer, description: "How many votes, if known." }
+        Provider: { type: string, example: TheMovieDb }
+        Current: { type: boolean, description: Whether it is the link stored for this locale and type now. }
     TermList:
       type: object
       required: [Kind, Locale, Terms]

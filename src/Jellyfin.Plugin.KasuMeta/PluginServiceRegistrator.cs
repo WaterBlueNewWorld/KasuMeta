@@ -59,5 +59,13 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<SearchService>();
         serviceCollection.AddSingleton<TermItemsService>();
         serviceCollection.AddSingleton<StatusService>();
+
+        // Image candidates (Jellyfin's installed image providers and TMDB) and the images KasuMeta
+        // serves itself, resized by Jellyfin's own image processor.
+        serviceCollection.AddSingleton<IRemoteImageSource, JellyfinRemoteImageSource>();
+        serviceCollection.AddSingleton<CandidateThumbnails>();
+        serviceCollection.AddSingleton<ImageCandidatesService>();
+        serviceCollection.AddSingleton<IImageFiles, ImageFiles>();
+        serviceCollection.AddSingleton<IImageResizer, JellyfinImageResizer>();
     }
 }

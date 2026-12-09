@@ -50,6 +50,17 @@ public interface ITmdbClient
     /// Tmdb id of their own.
     /// </summary>
     Task<TmdbTitle?> GetEpisodeAsync(int seriesId, int seasonNumber, int episodeNumber, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets every poster, logo and backdrop TMDB has for a movie, a series or (with
+    /// <paramref name="seasonNumber"/>) a season, in every language, before any is chosen: what an
+    /// admin picks from. Empty if TMDB has no such title.
+    /// </summary>
+    Task<IReadOnlyList<TmdbImageOffer>> GetAllImagesAsync(
+        bool tv,
+        int id,
+        int? seasonNumber,
+        CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -287,6 +298,45 @@ public sealed class TmdbClient : ITmdbClient, IDisposable
     /// the path as the last tie-break so the choice is stable. Images without a language
     /// (textless art) aren't localized and are left to Jellyfin.
     /// </summary>
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<TmdbImageOffer>> GetAllImagesAsync(
+        bool tv,
+        int id,
+        int? seasonNumber,
+        CancellationToken cancellationToken)
+    {
+        var path = !tv
+            ? Path($"movie/{id}/images")
+            : seasonNumber is { } season
+                ? Path($"tv/{id}/season/{season}/images")
+                : Path($"tv/{id}/images");
+        var (found, body) = await GetJsonAsync<TmdbImagesResponse>(path, null, cancellationToken).ConfigureAwait(false);
+        return found ? MapAllImages(body) : [];
+    }
+
+    /// <summary>Every usable image of a <c>/images</c> answer, untrimmed, with its language and votes.</summary>
+    internal static IReadOnlyList<TmdbImageOffer> MapAllImages(TmdbImagesResponse? response)
+    {
+        if (response is null)
+        {
+            return [];
+        }
+
+        return response.Posters.Select(e => (Type: LocalizedImageTypes.Primary, Entry: e))
+            .Concat(response.Logos.Select(e => (Type: LocalizedImageTypes.Logo, Entry: e)))
+            .Concat(response.Backdrops.Select(e => (Type: LocalizedImageTypes.Backdrop, Entry: e)))
+            .Where(x => !string.IsNullOrWhiteSpace(x.Entry.FilePath) && x.Entry.Width > 0 && x.Entry.Height > 0)
+            .Select(x => new TmdbImageOffer(
+                x.Type,
+                ImageBase + x.Entry.FilePath!.Trim(),
+                x.Entry.Width,
+                x.Entry.Height,
+                string.IsNullOrWhiteSpace(x.Entry.Language) ? null : x.Entry.Language.Trim().ToLowerInvariant(),
+                x.Entry.VoteAverage,
+                x.Entry.VoteCount))
+            .ToList();
+    }
+
     internal static IReadOnlyList<TmdbImage> MapImages(TmdbImagesResponse? response)
     {
         if (response is null)

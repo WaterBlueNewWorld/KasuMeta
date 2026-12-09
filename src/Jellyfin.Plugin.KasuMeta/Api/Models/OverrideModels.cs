@@ -52,6 +52,15 @@ public sealed class ManualImageValue
 
     /// <summary>Gets or sets whether provider refreshes must leave the image alone. Default true.</summary>
     public bool Locked { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the image's pixel width, when the client knows it (a candidate picked from
+    /// <c>…/Images/{type}/Candidates</c> does), so the admin view can show it. Optional.
+    /// </summary>
+    public int? Width { get; set; }
+
+    /// <summary>Gets or sets the image's pixel height; see <see cref="Width"/>.</summary>
+    public int? Height { get; set; }
 }
 
 /// <summary>Where an item's last provider fetch stands.</summary>
