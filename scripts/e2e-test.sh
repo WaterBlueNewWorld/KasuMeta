@@ -7,8 +7,8 @@
 #
 # Temporarily restricts the test user to the Movies library (visibility check) and restores it.
 # With a TVDB key on the plugin page, also switches titles to "TVDB, then TMDB" for a moment (the
-# library is fetched again, twice) and puts the saved configuration back. Uploads a logo and adds
-# a dictionary entry, and removes both afterwards.
+# library is fetched again, twice) and puts the saved configuration back. Uploads a logo and a
+# poster and adds a dictionary entry, and removes them afterwards.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -200,6 +200,48 @@ logo_url="$(json "d['Url']" <<<"$logo")"
   && pass "a non-admin can't upload" || fail "403 upload"
 put_es_mx '{"Images":{"Logo":null}}' >/dev/null
 [[ "$(status -H "$U" "$base/$logo_url")" == 404 ]] && pass "null removes the upload" || fail "remove upload"
+
+echo "Picking images"
+[[ "$(curl -sS -H "$U" "$base/KasuMeta/Info" | json "'candidates' in d['Features']")" == "True" ]] && pass "Info lists the candidates feature" || fail "features"
+poster_route="$base/KasuMeta/Items/$cabin/es-MX/Images/Primary"
+[[ "$(status -H "$U" "$poster_route/Candidates")" == 403 ]] && pass "the list of candidates -> 403 for a non-admin" || fail "403 candidates"
+body="$(curl -sS -H "$A" "$poster_route/Candidates")"
+[[ "$(json "len(d['Images']) > 20 and len({i.get('Language') for i in d['Images']}) > 3" <<<"$body")" == "True" ]] \
+  && pass "an admin gets the posters of every language" || fail "candidates: $(head -c 400 <<<"$body")"
+[[ "$(json "(lambda a: a == sorted(a, reverse=True))([i['Width'] * i['Height'] for i in d['Images'] if i.get('Width') and i.get('Height')])" <<<"$body")" == "True" ]] \
+  && pass "the largest first" || fail "candidates order"
+[[ "$(json "len({i['Url'] for i in d['Images']}) == len(d['Images'])" <<<"$body")" == "True" ]] && pass "each listed once" || fail "candidates twice"
+[[ "$(status -H "$A" "$base/KasuMeta/Images/Candidates/not-a-token")" == 404 ]] && pass "an unknown thumbnail token -> 404" || fail "404 token"
+
+# served: the Served route of es-MX's poster, as an overlay gives it to the test user.
+served() { batch "{\"ItemIds\":[\"$cabin\"],\"Locale\":\"es-MX\",\"Fields\":[],\"Images\":[\"Primary\"]}" | json "d['Items']['$cabin']['Images']['Primary'].get('Served')"; }
+trap 'put_es_mx "{\"Images\":{\"Primary\":null}}" >/dev/null; rm -rf "$tmp_dir"' EXIT
+python -I -c "
+import struct, sys, zlib
+def chunk(kind, data): return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+def png(width, height, rows): return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b'')
+open(sys.argv[1], 'wb').write(png(600, 900, (b'\0' + b'\xf9\xde\x6b' * 600) * 900))
+open(sys.argv[2], 'wb').write(png(30000, 30000, b''))
+" "$tmp_dir/poster.png" "$tmp_dir/huge.png"
+put_poster() { curl -sS -o /dev/null -w '%{http_code}' -X PUT -H "$A" -F "file=@$1" "$poster_route"; }
+[[ "$(put_poster "$tmp_dir/poster.png")" == 200 ]] || fail "poster upload"
+served_url="$(served)"
+answer="$(curl -sS -o "$tmp_dir/small" -D "$tmp_dir/headers" -w '%{http_code} %{content_type}' -H "$U" "$base/$served_url&maxWidth=120")"
+[[ "$answer" == "200 image/"* && "$(wc -c <"$tmp_dir/small")" -gt 0 ]] && ! cmp -s "$tmp_dir/small" "$tmp_dir/poster.png" \
+  && pass "an uploaded poster is served resized (${answer#200 }, $(wc -c <"$tmp_dir/small") bytes)" || fail "served: $answer"
+etag="$(tr -d '\r' <"$tmp_dir/headers" | sed -n 's/^[Ee][Tt][Aa][Gg]: *//p')"
+[[ -n "$etag" && "$(status -H "$U" -H "If-None-Match: $etag" "$base/$served_url&maxWidth=120")" == 304 ]] && pass "and 304 for the ETag it carries" || fail "etag: $etag"
+[[ "$(status "$base/$served_url&maxWidth=120")" == 401 ]] && pass "and nobody without a token" || fail "401 served"
+[[ "$(put_poster "$tmp_dir/huge.png")" == 200 ]] || fail "huge upload"
+curl -sS -o "$tmp_dir/whole" -H "$U" "$base/$(served)&maxWidth=120"
+cmp -s "$tmp_dir/whole" "$tmp_dir/huge.png" && pass "a file of 900 megapixels is served as it is, never decoded" || fail "huge served"
+# The server must never fetch from itself or its own network, whatever an admin links.
+for link in "http://127.0.0.1:8096/web/favicon.ico" "http://[::ffff:127.0.0.1]:8096/web/favicon.ico" "http://localhost:8096/web/favicon.ico"; do
+  put_es_mx "{\"Images\":{\"Primary\":{\"Url\":\"$link\"}}}" >/dev/null
+  answer="$(curl -sS -o /dev/null -D "$tmp_dir/headers" -w '%{http_code}' -H "$U" "$base/$(served)&maxWidth=120")"
+  [[ "$answer" == 404 ]] && grep -qi '^cache-control:.*no-store' "$tmp_dir/headers" && pass "a link to $link is never fetched" || fail "private link $link: $answer"
+done
+put_es_mx '{"Images":{"Primary":null}}' >/dev/null
 
 echo "Genres, tags and the dictionary"
 body="$(curl -sS -H "$A" "$base/KasuMeta/Items/$cabin/All")"

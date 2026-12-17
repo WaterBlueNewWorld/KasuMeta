@@ -227,6 +227,7 @@ public sealed class ImageCandidatesTests : IDisposable
         Assert.Equal(("image/webp", 4096), (sized.ContentType, _resizer.Widths.Single()));
         Assert.Equal([Tvdb("680e1e83.jpg")], _files.Fetched);
         Assert.NotEmpty(controller.Response.Headers.ETag.ToString());
+        Assert.Equal("private, max-age=86400", controller.Response.Headers.CacheControl.ToString());
         // Without a width: the original.
         var original = Assert.IsType<PhysicalFileResult>(await ImagesController(user: UserId).GetServedImage(Series, "ja-JP", "Primary", null, None));
         Assert.Equal("image/png", original.ContentType);
@@ -260,6 +261,31 @@ public sealed class ImageCandidatesTests : IDisposable
 
         Assert.Equal("image/webp", result.ContentType);
         Assert.Equal(png, await File.ReadAllBytesAsync(Assert.Single(_files.Uploads)));
+    }
+
+    [Fact]
+    public async Task An_image_that_couldnt_be_had_isnt_kept_as_missing_by_the_browser()
+    {
+        await _db.Store.UpsertImagesAsync([new LocalizedImage(Series, "ja-JP", "Primary", Tvdb("680e1e83.jpg"), MetadataSources.Manual)], None);
+        _files.Down = true;
+        var controller = ImagesController(user: UserId);
+
+        Assert.IsType<NotFoundResult>(await controller.GetServedImage(Series, "ja-JP", "Primary", 300, None));
+
+        Assert.Equal("no-store", controller.Response.Headers.CacheControl.ToString());
+        Assert.Empty(controller.Response.Headers.ETag.ToString());
+    }
+
+    [Fact]
+    public async Task A_file_too_large_to_decode_is_served_as_it_is()
+    {
+        await _db.Store.UpsertImagesAsync([new LocalizedImage(Series, "ja-JP", "Primary", Tvdb("680e1e83.jpg"), MetadataSources.Manual)], None);
+        _files.Suffix = ".whole";
+
+        var result = Assert.IsType<PhysicalFileResult>(await ImagesController(user: UserId).GetServedImage(Series, "ja-JP", "Primary", 300, None));
+
+        Assert.Equal("image/png", result.ContentType);
+        Assert.Empty(_resizer.Widths);
     }
 
     [Fact]
@@ -340,19 +366,29 @@ public sealed class ImageCandidatesTests : IDisposable
 
         public List<string> Uploads { get; } = [];
 
+        public bool Down { get; set; }
+
+        public string Suffix { get; set; } = string.Empty;
+
         public async Task<string?> GetRemoteAsync(string url, CancellationToken cancellationToken)
         {
+            if (Down)
+            {
+                return null;
+            }
+
             Fetched.Add(url);
             Directory.CreateDirectory(_folder);
-            var path = Path.Combine(_folder, "remote-" + Fetched.Count + ".img");
+            var path = Path.Combine(_folder, "remote-" + Fetched.Count + Suffix + ".png");
             await File.WriteAllBytesAsync(path, UploadAndTermsControllerTests.Png(680, 1000, 100), cancellationToken);
             return path;
         }
 
-        public async Task<string> GetUploadAsync(string key, byte[] data, CancellationToken cancellationToken)
+        public async Task<string?> GetUploadAsync(string key, Func<CancellationToken, Task<byte[]?>> read, CancellationToken cancellationToken)
         {
+            var data = await read(cancellationToken) ?? throw new InvalidOperationException("No file stored.");
             Directory.CreateDirectory(_folder);
-            var path = Path.Combine(_folder, "upload-" + Uploads.Count + ".img");
+            var path = Path.Combine(_folder, "upload-" + Uploads.Count + ".png");
             await File.WriteAllBytesAsync(path, data, cancellationToken);
             Uploads.Add(path);
             return path;
@@ -384,11 +420,12 @@ public sealed class ImageFilesTests : IDisposable
 {
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "kasumeta-images-" + Guid.NewGuid().ToString("N"));
     private readonly FakeHandler _handler = new();
+    private readonly Clock _time = new();
     private readonly ImageFiles _files;
 
     public ImageFilesTests()
     {
-        _files = new ImageFiles(_folder, _handler, NullLogger<ImageFiles>.Instance);
+        _files = new ImageFiles(_folder, _handler, NullLogger<ImageFiles>.Instance, _time);
     }
 
     public void Dispose()
@@ -441,15 +478,172 @@ public sealed class ImageFilesTests : IDisposable
     [Fact]
     public async Task An_upload_is_written_once_per_version()
     {
-        var a = await _files.GetUploadAsync("item|ja-JP|Logo|1", [1, 2, 3], CancellationToken.None);
-        var again = await _files.GetUploadAsync("item|ja-JP|Logo|1", [9, 9, 9], CancellationToken.None);
-        var b = await _files.GetUploadAsync("item|ja-JP|Logo|2", [4, 5, 6], CancellationToken.None);
+        static Func<CancellationToken, Task<byte[]?>> File(params byte[] data) => _ => Task.FromResult<byte[]?>(data);
+        var a = await _files.GetUploadAsync("item|ja-JP|Logo|1", File(1, 2, 3), CancellationToken.None);
+        // A copy on disk is enough: the database isn't read again.
+        var again = await _files.GetUploadAsync("item|ja-JP|Logo|1", _ => throw new InvalidOperationException(), CancellationToken.None);
+        var b = await _files.GetUploadAsync("item|ja-JP|Logo|2", File(4, 5, 6), CancellationToken.None);
+        Assert.Null(await _files.GetUploadAsync("item|ja-JP|Logo|3", _ => Task.FromResult<byte[]?>(null), CancellationToken.None));
 
         Assert.Equal(a, again);
-        Assert.Equal([1, 2, 3], await File.ReadAllBytesAsync(a));
-        var png = await _files.GetUploadAsync("item|ja-JP|Primary|1", UploadAndTermsControllerTests.Png(10, 10, 100), CancellationToken.None);
+        Assert.Equal([1, 2, 3], await System.IO.File.ReadAllBytesAsync(a!));
+        var png = await _files.GetUploadAsync("item|ja-JP|Primary|1", File(UploadAndTermsControllerTests.Png(10, 10, 100)), CancellationToken.None);
         Assert.EndsWith(".png", png, StringComparison.Ordinal);
         Assert.NotEqual(a, b);
+    }
+
+    [Fact]
+    public async Task An_image_that_would_unpack_to_gigabytes_is_refused_and_an_uploaded_one_never_resized()
+    {
+        var bomb = UploadAndTermsControllerTests.Png(20_000, 20_000, 100);
+        _handler.RespondBytes(HttpStatusCode.OK, bomb);
+        _handler.RespondBytes(HttpStatusCode.OK, UploadAndTermsControllerTests.Png(7_680, 4_320, 100));
+
+        Assert.Null(await _files.GetRemoteAsync("https://example.org/bomb.png", CancellationToken.None));
+        var large = await _files.GetRemoteAsync("https://example.org/8k.png", CancellationToken.None);
+        Assert.True(ImageFiles.CanResize(large!));
+
+        var upload = await _files.GetUploadAsync("bomb", _ => Task.FromResult<byte[]?>(bomb), CancellationToken.None);
+        Assert.False(ImageFiles.CanResize(upload!));
+        Assert.Equal("image/png", ImageFiles.ContentType(upload!));
+        // Found again the same way.
+        Assert.Equal(upload, await _files.GetUploadAsync("bomb", _ => throw new InvalidOperationException(), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_link_that_failed_is_tried_again_only_after_a_while()
+    {
+        _handler.RespondBytes(HttpStatusCode.NotFound, []);
+        _handler.RespondBytes(HttpStatusCode.OK, UploadAndTermsControllerTests.Png(10, 10, 100));
+        const string Url = "https://example.org/a.png";
+
+        Assert.Null(await _files.GetRemoteAsync(Url, CancellationToken.None));
+        Assert.Null(await _files.GetRemoteAsync(Url, CancellationToken.None));
+        Assert.Single(_handler.Requests);
+
+        _time.Now += ImageFiles.FailureLifetime;
+        Assert.NotNull(await _files.GetRemoteAsync(Url, CancellationToken.None));
+        Assert.Equal(2, _handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Requests_for_one_image_share_a_fetch_that_outlives_whoever_leaves()
+    {
+        var gate = new TaskCompletionSource();
+        var handler = new GatedHandler(gate.Task, () => new ByteArrayContent(UploadAndTermsControllerTests.Png(10, 10, 100)));
+        using var files = new ImageFiles(_folder, handler, NullLogger<ImageFiles>.Instance);
+        using var leaves = new CancellationTokenSource();
+
+        var left = files.GetRemoteAsync("https://example.org/a.png", leaves.Token);
+        var others = Enumerable.Range(0, 20).Select(_ => files.GetRemoteAsync("https://example.org/a.png", CancellationToken.None)).ToList();
+        await leaves.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => left);
+        gate.SetResult();
+
+        Assert.All(await Task.WhenAll(others), Assert.NotNull);
+        Assert.Equal(1, handler.Count);
+    }
+
+    [Fact]
+    public async Task At_most_four_fetches_run_at_once()
+    {
+        var gate = new TaskCompletionSource();
+        var handler = new GatedHandler(gate.Task, () => new ByteArrayContent(UploadAndTermsControllerTests.Png(10, 10, 100)));
+        using var files = new ImageFiles(_folder, handler, NullLogger<ImageFiles>.Instance);
+
+        var all = Enumerable.Range(0, 12).Select(i => files.GetRemoteAsync($"https://example.org/{i}.png", CancellationToken.None)).ToList();
+        Assert.Equal(4, handler.Count);
+        gate.SetResult();
+
+        Assert.All(await Task.WhenAll(all), Assert.NotNull);
+        Assert.Equal((12, 4), (handler.Count, handler.Most));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_body_that_stalls_or_breaks_off_is_a_failure_within_the_time_limit(bool breaks)
+    {
+        var handler = new GatedHandler(Task.CompletedTask, () => new StreamContent(new StuckStream(breaks)));
+        using var files = new ImageFiles(_folder, handler, NullLogger<ImageFiles>.Instance, timeout: TimeSpan.FromMilliseconds(200));
+
+        Assert.Null(await files.GetRemoteAsync("https://example.org/a.png", CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20)));
+    }
+
+    [Fact]
+    public async Task What_a_crash_left_half_written_goes_with_the_next_write()
+    {
+        Directory.CreateDirectory(_folder);
+        var old = Path.Combine(_folder, "remote-old.png.part");
+        var recent = Path.Combine(_folder, "remote-new.png.part");
+        await File.WriteAllBytesAsync(old, [1]);
+        await File.WriteAllBytesAsync(recent, [1]);
+        File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddHours(-2));
+        _handler.RespondBytes(HttpStatusCode.OK, UploadAndTermsControllerTests.Png(10, 10, 100));
+
+        await _files.GetRemoteAsync("https://example.org/a.png", CancellationToken.None);
+
+        Assert.False(File.Exists(old));
+        Assert.True(File.Exists(recent));
+    }
+
+    [Fact]
+    public void Fetches_go_straight_to_the_address_checked_and_keep_no_cookies()
+    {
+        using var handler = ImageFiles.CreateHandler();
+
+        Assert.False(handler.UseProxy);
+        Assert.False(handler.UseCookies);
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UnixEpoch.AddYears(56);
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    /// <summary>Answers once its gate opens, and counts the requests: all, and the most at one time.</summary>
+    private sealed class GatedHandler(Task gate, Func<HttpContent> content) : HttpMessageHandler
+    {
+        private int _count;
+        private int _running;
+
+        public int Count => _count;
+
+        public int Most { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _count);
+            lock (this)
+            {
+                Most = Math.Max(Most, ++_running);
+            }
+
+            await gate;
+            lock (this)
+            {
+                _running--;
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content() };
+        }
+    }
+
+    /// <summary>A body that never goes on, or whose connection breaks.</summary>
+    private sealed class StuckStream(bool breaks) : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (breaks)
+            {
+                throw new HttpIOException(HttpRequestError.ResponseEnded);
+            }
+
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
     }
 
     [Theory]
@@ -466,6 +660,17 @@ public sealed class ImageFilesTests : IDisposable
     [InlineData("fe80::1", false)]
     [InlineData("fd00::1", false)]
     [InlineData("::ffff:192.168.1.1", false)]
+    [InlineData("64:ff9b::a9fe:a9fe", false)]
+    [InlineData("64:ff9b:1::1", false)]
+    [InlineData("2002:c0a8:101::1", false)]
+    [InlineData("2001:0:4136:e378:8000:63bf:3fff:fdd2", false)]
+    [InlineData("2001:db8::1", false)]
+    [InlineData("::192.168.1.1", false)]
+    [InlineData("::ffff:0:192.168.1.1", false)]
+    [InlineData("::", false)]
+    [InlineData("ff02::1", false)]
+    [InlineData("2001:4860:4860::8888", true)]
+    [InlineData("203.0.113.5", false)]
     public void Only_public_addresses_are_fetched_from(string address, bool expected)
     {
         Assert.Equal(expected, ImageFiles.IsPublic(IPAddress.Parse(address)));

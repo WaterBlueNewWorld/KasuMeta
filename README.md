@@ -70,7 +70,7 @@ Jellyfin 10.11 and older can't load the plugin: Jellyfin 12 moved to .NET 10.
 **By hand:**
 
 1. Build the plugin (see [Building](#building)), or take the zip from a release.
-2. Copy `Jellyfin.Plugin.KasuMeta.dll` into `<jellyfin config>/plugins/KasuMeta_1.3.0.0/`.
+2. Copy `Jellyfin.Plugin.KasuMeta.dll` into `<jellyfin config>/plugins/KasuMeta_1.4.0.0/`.
 3. Restart Jellyfin. KasuMeta appears under Dashboard › Plugins.
 
 ## Configuration
@@ -165,7 +165,9 @@ default. Genres and tags are sent as `Values` lists. Sending `null` for a field 
 it (an uploaded file too), and the provider's value comes back on the re-fetch that follows. An
 uploaded image's `Url` is relative to the server's base URL and is fetched with the user's token.
 An image with `Served` (an uploaded file, or a link to a host other than TMDB) is best fetched
-there with `&maxWidth=`, also with the user's token. To pick an image, list the item's
+there with `&maxWidth=`, also with the user's token. A link is fetched by the server itself, only
+from a public address and never through a proxy, up to 20 MiB and 64 megapixels; one that fails
+answers 404 and is tried again after five minutes. To pick an image, list the item's
 `Candidates` and store one as a link, with its `Width` and `Height`.
 
 ## Building
@@ -216,10 +218,11 @@ existing branches.
 
 ## Status
 
-1.3.0: finding items by a genre or tag as overlays show it, on top of 1.2.0's providers chosen
+1.4.0: picking images from everything the providers offer, and images served at the size asked,
+on top of 1.3.0's finding items by a genre or tag as overlays show it, 1.2.0's providers chosen
 per field, original-language fallback, genres and tags with a translation dictionary, and image
 uploads, 1.1.0's TMDB and TVDB providers, and 1.0.0's localized text, images, search, manual
-overrides, AniList titles and status panel. Verified on a live Jellyfin 12.1 server. See
+overrides, AniList titles and status panel. Verified on live Jellyfin 12.1 and 12.4 servers. See
 [CHANGELOG.md](CHANGELOG.md).
 
 ## Attribution

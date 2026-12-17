@@ -126,6 +126,7 @@ public class KasuMetaImagesController : ControllerBase
             Clamp(maxWidth ?? DefaultThumbnailWidth),
             cancellationToken).ConfigureAwait(false);
         Response.Headers.CacheControl = "private, max-age=3600";
+        Response.Headers.XContentTypeOptions = "nosniff";
         return PhysicalFile(path, mimeType);
     }
 
@@ -187,25 +188,18 @@ public class KasuMetaImagesController : ControllerBase
         var etag = string.Create(
             CultureInfo.InvariantCulture,
             $"\"{stored.UpdatedAt.ToUnixTimeSeconds()}-{width?.ToString(CultureInfo.InvariantCulture) ?? "o"}\"");
-        Response.Headers.ETag = etag;
-        Response.Headers.CacheControl = "private, max-age=86400";
-        Response.Headers.XContentTypeOptions = "nosniff";
         if (Request.Headers.IfNoneMatch.Any(v => v is not null && v.Split(',').Any(t => t.Trim() == etag)))
         {
+            KeepInBrowser(etag);
             return StatusCode(StatusCodes.Status304NotModified);
         }
 
         string? original;
         if (stored.HasFile)
         {
-            if (await _store.GetImageFileAsync(itemId, normalized, type, cancellationToken).ConfigureAwait(false) is not { } file)
-            {
-                return NotFound();
-            }
-
             original = await _files.GetUploadAsync(
-                string.Create(CultureInfo.InvariantCulture, $"{itemId:N}|{normalized}|{type}|{file.UpdatedAt.ToUnixTimeSeconds()}"),
-                file.Data,
+                string.Create(CultureInfo.InvariantCulture, $"{itemId:N}|{normalized}|{type}|{stored.UpdatedAt.ToUnixTimeSeconds()}"),
+                async token => (await _store.GetImageFileAsync(itemId, normalized, type, token).ConfigureAwait(false))?.Data,
                 cancellationToken).ConfigureAwait(false);
         }
         else
@@ -215,17 +209,27 @@ public class KasuMetaImagesController : ControllerBase
 
         if (original is null)
         {
+            // Not for a day like the image: the host may be back in a moment.
+            Response.Headers.CacheControl = "no-store";
             return NotFound();
         }
 
-        if (width is null)
+        if (width is null || !ImageFiles.CanResize(original))
         {
-            var header = ImageHeader.Read(await System.IO.File.ReadAllBytesAsync(original, cancellationToken).ConfigureAwait(false));
-            return PhysicalFile(original, header?.ContentType ?? MediaTypeNames.Application.Octet);
+            KeepInBrowser(etag);
+            return PhysicalFile(original, ImageFiles.ContentType(original));
         }
 
         var (path, mimeType) = await _resizer.ResizeAsync(itemId, type, original, width.Value, cancellationToken).ConfigureAwait(false);
+        KeepInBrowser(etag);
         return PhysicalFile(path, mimeType);
+    }
+
+    private void KeepInBrowser(string etag)
+    {
+        Response.Headers.ETag = etag;
+        Response.Headers.CacheControl = "private, max-age=86400";
+        Response.Headers.XContentTypeOptions = "nosniff";
     }
 
     private static int Clamp(int width) => Math.Clamp(width, MinWidth, MaxWidth);

@@ -13,6 +13,20 @@ public class ImageHeaderTests
         Assert.Equal(("image/gif", 300, 200), Read([.. "GIF89a"u8, 0x2C, 0x01, 0xC8, 0x00, 0, 0, 0]));
 
     [Fact]
+    public void Gif_size_covers_a_first_frame_larger_than_the_screen()
+    {
+        byte[] gif =
+        [
+            .. "GIF89a"u8, 1, 0, 1, 0, 0x80, 0, 0, // a 1 x 1 screen, a global table of 2 colours
+            0, 0, 0, 255, 255, 255,
+            0x21, 0xF9, 4, 0, 0, 0, 0, 0, // a graphic control extension
+            0x2C, 0, 0, 0, 0, 0x20, 0x4E, 0x30, 0x75, 0, // the frame: 20000 x 30000
+        ];
+
+        Assert.Equal(("image/gif", 20_000, 30_000), Read(gif));
+    }
+
+    [Fact]
     public void Jpeg_size_comes_from_the_first_frame_header()
     {
         byte[] jpeg =

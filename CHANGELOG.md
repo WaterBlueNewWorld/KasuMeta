@@ -6,6 +6,12 @@ the release's three parts plus `.0` (release 1.0.0 is plugin version 1.0.0.0).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-17
+
+Requires **Jellyfin 12.x** (built against 12.0, tested on 12.0, 12.1 and 12.4). KasuMeta has
+**no effect on Jellyfin's stock UI**: it serves frontends that call its API, such as KasuVideo.
+No database change.
+
 ### Added
 - **Picking images (admins):** `GET /KasuMeta/Items/{itemId}/{locale}/Images/{type}/Candidates`
   lists every image the providers offer for an item and type, to pick from: TMDB's full list
@@ -18,8 +24,12 @@ the release's three parts plus `.0` (release 1.0.0 is plugin version 1.0.0.0).
   size.
 - **Images at the size asked:** an uploaded file and a link to a host other than TMDB are
   served by `…/Images/{type}/Served?maxWidth=`, resized by Jellyfin's own image processor; a
-  link is fetched once (from public addresses only, at most 20 MiB) and kept beside the
-  database. Overlays point there in a new `Served` property.
+  link is fetched once and kept beside the database. Overlays point there in a new `Served`
+  property.
+- **Limits on what the server fetches:** public addresses only, checked when connecting and never
+  through a proxy; at most 20 MiB and 64 megapixels, so a small file can't unpack to gigabytes;
+  30 seconds for the whole fetch; four fetches at a time, with requests for one image sharing
+  one. A link that fails is tried again after five minutes.
 - `Info.Features` adds `candidates`.
 
 ### Changed
@@ -27,6 +37,10 @@ the release's three parts plus `.0` (release 1.0.0 is plugin version 1.0.0.0).
   and backdrops, TMDB's choice ranked by votes and TVDB's by score, so a small poster with one
   vote beat a large one nobody had voted on. The largest now wins, and votes only break ties.
   Images an admin picked or locked stay as they are; the others change on their next refresh.
+
+### Fixed
+- An image replaced twice within a second could keep showing as the one before: its address and
+  `ETag` are its time in seconds, and both had the same. A replacement always gets a later one.
 
 ## [1.3.0] - 2026-11-19
 

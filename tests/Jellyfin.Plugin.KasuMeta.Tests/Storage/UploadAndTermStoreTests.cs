@@ -81,6 +81,38 @@ public sealed class UploadAndTermStoreTests : IDisposable
         Assert.Null(await _db.Store.GetImageFileAsync(Id, "es-MX", "Logo", None));
     }
 
+    /// <summary>An image's time names its copies, on the server and in browsers: two images must never share one.</summary>
+    [Fact]
+    public async Task Images_stored_within_one_second_never_share_a_time()
+    {
+        async Task<long> Time() => Assert.Single(await _db.Store.GetImagesAsync([Id], null, None)).UpdatedAt.ToUnixTimeSeconds();
+        Task Upload(byte content) =>
+            _db.Store.SetUploadedImageAsync(new LocalizedImage(Id, "es-MX", "Logo", string.Empty, MetadataSources.Manual), [content], None);
+        LocalizedImage Link(string source) => new(Id, "es-MX", "Logo", "https://x/l.png", source);
+        Task Edit(LocalizedImage[] set, string[] remove) => _db.Store.ApplyManualEditAsync(new ManualEdit(Id, "es-MX", [], set, [], remove), None);
+        var times = new List<long>();
+
+        await Upload(1);
+        times.Add(await Time());
+        await Upload(2);
+        times.Add(await Time());
+        await Edit([Link(MetadataSources.Manual)], []);
+        times.Add(await Time());
+        await Edit([], ["Logo"]);
+        await Upload(3);
+        times.Add(await Time());
+        await Edit([], ["Logo"]);
+        await _db.Store.ReplaceProvidersAsync(Id, [MetadataSources.Tvdb], [], [Link(MetadataSources.Tvdb)], None);
+        times.Add(await Time());
+        await _db.Store.UpsertImagesAsync([Link(MetadataSources.Tmdb)], None);
+        times.Add(await Time());
+
+        Assert.Equal(times.Distinct().Order(), times);
+        _db.Time.Now += TimeSpan.FromMinutes(1);
+        await Upload(4);
+        Assert.Equal(_db.Time.Now.ToUnixTimeSeconds(), await Time());
+    }
+
     [Fact]
     public async Task Only_manual_non_empty_uploads_are_accepted()
     {

@@ -22,12 +22,14 @@ public sealed class SqliteLocalizedMetadataStore : ILocalizedMetadataStore
         WHERE localized_field.locked = 0 OR excluded.locked = 1;
         """;
 
+    // An image's updated_at names its copies (the server's, the ETag and ?v= in browsers), so a
+    // replacement always gets a later one, even within the same second.
     private const string UpsertImageSql = """
         INSERT INTO localized_image (item_id, locale, image_type, url, source, locked, updated_at, width, height)
         VALUES ($item, $locale, $key, $value, $source, $locked, $now, $width, $height)
         ON CONFLICT (item_id, locale, image_type) DO UPDATE SET
           url = excluded.url, source = excluded.source,
-          locked = excluded.locked, updated_at = excluded.updated_at,
+          locked = excluded.locked, updated_at = MAX(excluded.updated_at, localized_image.updated_at + 1),
           width = excluded.width, height = excluded.height,
           localized_image_file = NULL
         WHERE localized_image.locked = 0 OR excluded.locked = 1;
@@ -47,7 +49,7 @@ public sealed class SqliteLocalizedMetadataStore : ILocalizedMetadataStore
         VALUES ($item, $locale, $key, $value, $source, $locked, $now, $width, $height)
         ON CONFLICT (item_id, locale, image_type) DO UPDATE SET
           url = excluded.url, source = excluded.source,
-          locked = excluded.locked, updated_at = excluded.updated_at,
+          locked = excluded.locked, updated_at = MAX(excluded.updated_at, localized_image.updated_at + 1),
           width = excluded.width, height = excluded.height,
           localized_image_file = NULL;
         """;
@@ -57,13 +59,16 @@ public sealed class SqliteLocalizedMetadataStore : ILocalizedMetadataStore
         VALUES ($item, $locale, $key, '', $source, $locked, $now, $width, $height, $file)
         ON CONFLICT (item_id, locale, image_type) DO UPDATE SET
           url = '', source = excluded.source,
-          locked = excluded.locked, updated_at = excluded.updated_at,
+          locked = excluded.locked, updated_at = MAX(excluded.updated_at, localized_image.updated_at + 1),
           width = excluded.width, height = excluded.height,
           localized_image_file = excluded.localized_image_file;
         """;
 
     private readonly KasuMetaDatabase _database;
     private readonly TimeProvider _time;
+
+    /// <summary>One more than the latest updated_at of a removed image: see <see cref="ImageTime"/>.</summary>
+    private long _afterRemoved;
 
     public SqliteLocalizedMetadataStore(KasuMetaDatabase database, TimeProvider time)
     {
@@ -233,7 +238,7 @@ public sealed class SqliteLocalizedMetadataStore : ILocalizedMetadataStore
                         transaction,
                         UpsertImageSql,
                         images.Select(i => (i.ItemId, i.Locale, i.ImageType, i.Url, i.Source, i.Locked, i.Width, i.Height)),
-                        now,
+                        ImageTime(now),
                         cancellationToken)
                     .ConfigureAwait(false);
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -589,11 +594,15 @@ public sealed class SqliteLocalizedMetadataStore : ILocalizedMetadataStore
                     {
                         await using var delete = connection.CreateCommand();
                         delete.Transaction = transaction;
-                        delete.CommandText = $"DELETE FROM {table} WHERE item_id = $item AND locale = $locale AND {column} = $key;";
+                        delete.CommandText = $"DELETE FROM {table} WHERE item_id = $item AND locale = $locale AND {column} = $key RETURNING updated_at;";
                         delete.Parameters.AddWithValue("$item", FormatId(edit.ItemId));
                         delete.Parameters.AddWithValue("$locale", edit.Locale);
                         delete.Parameters.AddWithValue("$key", key);
-                        changed += await delete.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                        if (await delete.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is long removed)
+                        {
+                            changed++;
+                            Removed(removed);
+                        }
                     }
                 }
 
@@ -610,7 +619,7 @@ public sealed class SqliteLocalizedMetadataStore : ILocalizedMetadataStore
                         transaction,
                         ManualImageSql,
                         edit.SetImages.Select(i => (i.ItemId, i.Locale, i.ImageType, i.Url, i.Source, i.Locked, i.Width, i.Height)),
-                        now,
+                        ImageTime(now),
                         cancellationToken)
                     .ConfigureAwait(false);
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -716,7 +725,7 @@ public sealed class SqliteLocalizedMetadataStore : ILocalizedMetadataStore
             command.Parameters.AddWithValue("$key", image.ImageType);
             command.Parameters.AddWithValue("$source", image.Source);
             command.Parameters.AddWithValue("$locked", image.Locked ? 1 : 0);
-            command.Parameters.AddWithValue("$now", _time.GetUtcNow().ToUnixTimeSeconds());
+            command.Parameters.AddWithValue("$now", ImageTime(_time.GetUtcNow().ToUnixTimeSeconds()));
             command.Parameters.AddWithValue("$width", (object?)image.Width ?? DBNull.Value);
             command.Parameters.AddWithValue("$height", (object?)image.Height ?? DBNull.Value);
             command.Parameters.Add("$file", SqliteType.Blob).Value = file;
@@ -994,12 +1003,27 @@ public sealed class SqliteLocalizedMetadataStore : ILocalizedMetadataStore
                     await delete.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 }
 
-                written = await WriteRowsAsync(connection, transaction, sql, rows, now, cancellationToken).ConfigureAwait(false);
+                written = await WriteRowsAsync(connection, transaction, sql, rows, ImageTime(now), cancellationToken).ConfigureAwait(false);
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
         }
 
         return written;
+    }
+
+    /// <summary>
+    /// The updated_at of an image written now: the time, or a second past an image just removed,
+    /// whose copies (the server's and the browsers') must not stand in for the new one.
+    /// </summary>
+    private long ImageTime(long now) => Math.Max(now, Interlocked.Read(ref _afterRemoved));
+
+    private void Removed(long updatedAt)
+    {
+        long seen;
+        while ((seen = Interlocked.Read(ref _afterRemoved)) <= updatedAt
+            && Interlocked.CompareExchange(ref _afterRemoved, updatedAt + 1, seen) != seen)
+        {
+        }
     }
 
     private static async Task<int> WriteRowsAsync(

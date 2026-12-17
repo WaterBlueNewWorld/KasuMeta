@@ -20,7 +20,8 @@ public static class ImageHeader
 
         if (data.Length >= 10 && (data[..6].SequenceEqual("GIF87a"u8) || data[..6].SequenceEqual("GIF89a"u8)))
         {
-            return ("image/gif", Positive(BinaryPrimitives.ReadUInt16LittleEndian(data[6..])), Positive(BinaryPrimitives.ReadUInt16LittleEndian(data[8..])));
+            var (width, height) = GifSize(data);
+            return ("image/gif", width, height);
         }
 
         if (data.Length >= 16 && data[..4].SequenceEqual("RIFF"u8) && data[8..12].SequenceEqual("WEBP"u8))
@@ -39,6 +40,43 @@ public static class ImageHeader
     }
 
     private static int? Positive(int value) => value > 0 ? value : null;
+
+    /// <summary>
+    /// The logical screen's size, or the first frame's where that reaches past it: a decoder makes
+    /// room for both.
+    /// </summary>
+    private static (int? Width, int? Height) GifSize(ReadOnlySpan<byte> data)
+    {
+        int width = BinaryPrimitives.ReadUInt16LittleEndian(data[6..]);
+        int height = BinaryPrimitives.ReadUInt16LittleEndian(data[8..]);
+
+        // Past the header (13 bytes) and the global colour table, to the first image descriptor.
+        var i = 13;
+        if (data.Length > 10 && (data[10] & 0x80) != 0)
+        {
+            i += 3 << ((data[10] & 0x07) + 1);
+        }
+
+        while (i + 2 < data.Length && data[i] == 0x21)
+        {
+            i += 2; // an extension: its label, then blocks until an empty one
+            while (i < data.Length && data[i] != 0)
+            {
+                i += 1 + data[i];
+            }
+
+            i++;
+        }
+
+        if (i + 9 <= data.Length && data[i] == 0x2C)
+        {
+            var frame = data[(i + 1)..];
+            width = Math.Max(width, BinaryPrimitives.ReadUInt16LittleEndian(frame) + BinaryPrimitives.ReadUInt16LittleEndian(frame[4..]));
+            height = Math.Max(height, BinaryPrimitives.ReadUInt16LittleEndian(frame[2..]) + BinaryPrimitives.ReadUInt16LittleEndian(frame[6..]));
+        }
+
+        return (Positive(width), Positive(height));
+    }
 
     private static (int? Width, int? Height) WebPSize(ReadOnlySpan<byte> data)
     {

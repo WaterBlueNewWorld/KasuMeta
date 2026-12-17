@@ -377,9 +377,11 @@ paths:
       description: >
         What an overlay's `Served` points at, for anyone who may see the item: an uploaded file,
         or a link to a host other than TMDB (TMDB sizes its own), fetched once from a public
-        address (at most 20 MiB, JPEG, PNG, WebP or GIF) and kept. Resized by Jellyfin's own image
-        processor. Carries an `ETag` per size and answers `If-None-Match` with 304. Feature
-        `candidates`.
+        address (at most 20 MiB and 64 megapixels, JPEG, PNG, WebP or GIF; never through a proxy)
+        and kept. Resized by Jellyfin's own image processor, except an uploaded file over 64
+        megapixels, which is served as it is. Carries an `ETag` per size and answers
+        `If-None-Match` with 304. A link that couldn't be fetched answers 404 with
+        `Cache-Control: no-store` and is tried again after five minutes. Feature `candidates`.
       parameters:
         - name: maxWidth
           in: query
