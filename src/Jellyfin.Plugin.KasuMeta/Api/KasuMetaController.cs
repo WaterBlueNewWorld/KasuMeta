@@ -48,6 +48,9 @@ public class KasuMetaController : ControllerBase
     /// <summary>Longest manual image URL.</summary>
     public const int MaxUrlLength = 2_048;
 
+    /// <summary>Largest width or height a linked image may say it has.</summary>
+    public const int MaxImageSide = 100_000;
+
     /// <summary>Largest uploaded image file: 10 MiB.</summary>
     public const int MaxUploadBytes = 10 * 1024 * 1024;
 
@@ -72,7 +75,7 @@ public class KasuMetaController : ControllerBase
     /// here rather than guessed from a version number.
     /// </summary>
     internal static readonly string[] Features =
-        ["text", "images", "search", "overrides", "genres", "tags", "uploads", "terms", "original-language", "browse"];
+        ["text", "images", "search", "overrides", "genres", "tags", "uploads", "terms", "original-language", "browse", "candidates"];
 
     private static readonly IReadOnlySet<ItemKind> DefaultSearchKinds =
         new HashSet<ItemKind> { ItemKind.Movie, ItemKind.Series, ItemKind.Episode };
@@ -420,7 +423,13 @@ public class KasuMetaController : ControllerBase
                 return false;
             }
 
-            setImages.Add(new LocalizedImage(itemId, locale, type, url, MetadataSources.Manual, value.Locked));
+            if (value.Width is <= 0 or > MaxImageSide || value.Height is <= 0 or > MaxImageSide)
+            {
+                error = $"Image '{raw}' has a size outside 1 to {MaxImageSide} pixels.";
+                return false;
+            }
+
+            setImages.Add(new LocalizedImage(itemId, locale, type, url, MetadataSources.Manual, value.Locked, value.Width, value.Height));
         }
 
         return true;

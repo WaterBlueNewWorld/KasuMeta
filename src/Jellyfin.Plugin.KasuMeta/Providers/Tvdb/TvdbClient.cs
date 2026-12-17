@@ -291,9 +291,10 @@ public sealed partial class TvdbClient : ITvdbClient, IDisposable
             .Where(x => x.Locale is not null)
             .GroupBy(x => (x.Locale, x.Type))
             .Select(g => g
+                // The largest image wins; the score only breaks ties (as TMDB's choice).
                 .OrderBy(x => x.Art.Image!.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(x => (long)x.Art.Width * x.Art.Height)
                 .ThenByDescending(x => x.Art.Score)
-                .ThenByDescending(x => x.Art.Width)
                 .ThenBy(x => x.Art.Image, StringComparer.Ordinal)
                 .First())
             .Select(x => new TvdbImage(x.Locale!, x.Type, x.Art.Image!.Trim(), x.Art.Width, x.Art.Height))

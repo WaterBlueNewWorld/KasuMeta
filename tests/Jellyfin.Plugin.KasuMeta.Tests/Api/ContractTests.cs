@@ -102,6 +102,8 @@ public class ContractTests
     [InlineData("ItemCounts", typeof(ItemCounts))]
     [InlineData("FetchProblem", typeof(FetchProblem))]
     [InlineData("ProviderCounters", typeof(ProviderCounters))]
+    [InlineData("ImageCandidateList", typeof(ImageCandidateList))]
+    [InlineData("ImageCandidate", typeof(ImageCandidate))]
     public void The_openapi_schema_lists_exactly_the_DTO_properties(string schema, Type type)
     {
         var properties = Spec()["components"]["schemas"][schema]["properties"];

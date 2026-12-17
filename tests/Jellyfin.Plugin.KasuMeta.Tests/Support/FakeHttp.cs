@@ -36,6 +36,10 @@ internal sealed class FakeHandler : HttpMessageHandler
 
     public void Fail(Exception exception) => _responses.Enqueue(() => throw exception);
 
+    /// <summary>Queues a response with a binary body (an image).</summary>
+    public void RespondBytes(HttpStatusCode status, byte[] body) =>
+        _responses.Enqueue(() => new HttpResponseMessage(status) { Content = new ByteArrayContent(body) });
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

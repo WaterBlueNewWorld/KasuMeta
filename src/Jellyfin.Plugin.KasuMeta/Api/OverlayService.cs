@@ -123,6 +123,15 @@ public sealed class OverlayService
             CultureInfo.InvariantCulture,
             $"KasuMeta/Items/{itemId:N}/{Uri.EscapeDataString(locale)}/Images/{imageType}?v={updatedAt.ToUnixTimeSeconds()}");
 
+    /// <summary>
+    /// The path KasuMeta serves an uploaded file or a non-TMDB link at, resized on request
+    /// (<see cref="KasuMetaImagesController.GetServedImage"/>), relative to the server's base URL.
+    /// </summary>
+    internal static string ServedPath(Guid itemId, string locale, string imageType, DateTimeOffset updatedAt) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"KasuMeta/Items/{itemId:N}/{Uri.EscapeDataString(locale)}/Images/{imageType}/Served?v={updatedAt.ToUnixTimeSeconds()}");
+
     /// <summary>Resolves one item's rows into an overlay, or null if nothing resolves.</summary>
     internal static ItemOverlay? Resolve(
         IEnumerable<LocalizedField> rows,
@@ -197,7 +206,10 @@ public sealed class OverlayService
                 image.Source,
                 image.Locale,
                 image.Locked,
-                image.HasFile);
+                image.HasFile,
+                image.HasFile || !ImageCandidatesService.IsTmdb(image.Url)
+                    ? ServedPath(image.ItemId, image.Locale, image.ImageType, image.UpdatedAt)
+                    : null);
             Seen(image.UpdatedAt);
         }
 

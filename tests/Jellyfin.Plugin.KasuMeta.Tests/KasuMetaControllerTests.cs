@@ -50,7 +50,7 @@ public sealed class KasuMetaControllerTests : IDisposable
         Assert.Equal(("KasuMeta", "1.2.3.0", KasuMetaController.ApiVersion), (info.Name, info.Version, info.ApiVersion));
         Assert.Equal(["es-MX", "ja-JP"], info.EnabledLocales);
         Assert.False(info.FallbackToBaseLanguage);
-        Assert.Equal(["text", "images", "search", "overrides", "genres", "tags", "uploads", "terms", "original-language", "browse"], info.Features);
+        Assert.Equal(["text", "images", "search", "overrides", "genres", "tags", "uploads", "terms", "original-language", "browse", "candidates"], info.Features);
     }
 
     [Theory]

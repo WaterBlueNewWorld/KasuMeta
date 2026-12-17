@@ -177,6 +177,16 @@ internal sealed class FakeTmdb : ITmdbClient
     public Task<TmdbTitle?> GetEpisodeAsync(int seriesId, int seasonNumber, int episodeNumber, CancellationToken cancellationToken) =>
         Call($"tv/{seriesId}/season/{seasonNumber}/episode/{episodeNumber}");
 
+    /// <summary>Gets or sets every image a title has, by its path (<c>tv/5/images</c>).</summary>
+    public Func<string, IReadOnlyList<TmdbImageOffer>> AllImages { get; set; } = _ => [];
+
+    public Task<IReadOnlyList<TmdbImageOffer>> GetAllImagesAsync(bool tv, int id, int? seasonNumber, CancellationToken cancellationToken)
+    {
+        var path = !tv ? $"movie/{id}/images" : seasonNumber is { } s ? $"tv/{id}/season/{s}/images" : $"tv/{id}/images";
+        Calls.Add(path);
+        return Task.FromResult(AllImages(path));
+    }
+
     private Task<TmdbTitle?> Call(string path)
     {
         Calls.Add(path);
