@@ -55,7 +55,7 @@ public sealed class StatusService
             AniListEnabled = SourceRules.Usable(config).Contains(MetadataSources.AniList, StringComparer.Ordinal),
             Sources = SourceRules.Active(config),
             Queued = _queue.Pending,
-            Items = new ItemCounts(
+            Items = new KasuMetaItemCounts(
                 summary.Counts.Values.Sum(),
                 Count(FetchStatus.Ok),
                 Count(FetchStatus.Skipped),

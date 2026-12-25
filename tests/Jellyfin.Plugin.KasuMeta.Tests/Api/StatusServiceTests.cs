@@ -52,7 +52,7 @@ public sealed class StatusServiceTests : IDisposable
         Assert.Equal(("1.2.3.0", true, false, 0), (status.Version, status.TmdbConfigured, status.AniListEnabled, status.Queued));
         Assert.False(status.TvdbConfigured);
         Assert.Equal(["tmdb"], status.MetadataProviders);
-        Assert.Equal(new ItemCounts(0, 0, 0, 0, 0), status.Items);
+        Assert.Equal(new KasuMetaItemCounts(0, 0, 0, 0, 0), status.Items);
         Assert.Empty(status.RecentErrors);
         Assert.Empty(status.Providers);
         Assert.Equal(_db.Database.SchemaVersion, status.SchemaVersion);
@@ -80,7 +80,7 @@ public sealed class StatusServiceTests : IDisposable
 
         var status = await _service.BuildAsync(None);
 
-        Assert.Equal(new ItemCounts(6, 2, 1, 3, 0), status.Items);
+        Assert.Equal(new KasuMetaItemCounts(6, 2, 1, 3, 0), status.Items);
         Assert.Equal(1, status.Queued);
         Assert.Equal(
             [

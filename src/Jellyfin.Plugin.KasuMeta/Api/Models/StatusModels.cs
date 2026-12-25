@@ -40,7 +40,7 @@ public sealed class KasuMetaStatus
     public int Queued { get; set; }
 
     /// <summary>Gets or sets the items KasuMeta knows, by the outcome of their last fetch.</summary>
-    public ItemCounts Items { get; set; } = new(0, 0, 0, 0, 0);
+    public KasuMetaItemCounts Items { get; set; } = new(0, 0, 0, 0, 0);
 
     /// <summary>Gets or sets the newest failed fetches, newest first.</summary>
     public IReadOnlyList<FetchProblem> RecentErrors { get; set; } = [];
@@ -58,7 +58,7 @@ public sealed class KasuMetaStatus
 /// <param name="Skipped">Nothing to fetch (no usable TMDB, TVDB or AniList id, or unknown to them).</param>
 /// <param name="Error">The last fetch failed; retried by "Refresh stale translations".</param>
 /// <param name="Pending">Queued before and never finished (e.g. a restart mid-fetch).</param>
-public sealed record ItemCounts(int Total, int Ok, int Skipped, int Error, int Pending);
+public sealed record KasuMetaItemCounts(int Total, int Ok, int Skipped, int Error, int Pending);
 
 /// <summary>One failed fetch.</summary>
 /// <param name="ItemId">Dashless Jellyfin item id.</param>

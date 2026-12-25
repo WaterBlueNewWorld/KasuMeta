@@ -8,7 +8,7 @@ namespace Jellyfin.Plugin.KasuMeta.Api.Models;
 /// several.
 /// </param>
 /// <param name="MatchedLocale">The locale of <paramref name="MatchedName"/>.</param>
-public sealed record SearchResult(string ItemId, string Type, string MatchedName, string MatchedLocale);
+public sealed record KasuMetaSearchResult(string ItemId, string Type, string MatchedName, string MatchedLocale);
 
 /// <summary>One item found by a genre or tag.</summary>
 /// <param name="ItemId">The item's id, dashless.</param>
@@ -53,5 +53,5 @@ public sealed class SearchResponse
     /// Gets or sets the matches, best first, one per item, only items the caller may see. The
     /// client fetches the items themselves from Jellyfin (<c>/Items?ids=</c>).
     /// </summary>
-    public IReadOnlyList<SearchResult> Results { get; set; } = [];
+    public IReadOnlyList<KasuMetaSearchResult> Results { get; set; } = [];
 }

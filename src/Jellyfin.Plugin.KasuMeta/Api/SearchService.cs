@@ -48,7 +48,7 @@ public sealed class SearchService
     {
         ArgumentNullException.ThrowIfNull(query);
         var hits = await _store.SearchNamesAsync(query, kinds, MaxCandidates, cancellationToken).ConfigureAwait(false);
-        var results = new List<SearchResult>(Math.Min(limit, hits.Count));
+        var results = new List<KasuMetaSearchResult>(Math.Min(limit, hits.Count));
 
         // Visibility is checked lazily, best matches first, and only until the page is full:
         // a restricted user costs a few more lookups, never a leaked title.
@@ -64,7 +64,7 @@ public sealed class SearchService
                     continue;
                 }
 
-                results.Add(new SearchResult(
+                results.Add(new KasuMetaSearchResult(
                     hit.ItemId.ToString("N", CultureInfo.InvariantCulture),
                     item.Kind.ToString(),
                     hit.Name,

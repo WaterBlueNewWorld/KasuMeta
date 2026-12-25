@@ -6,6 +6,11 @@ the release's three parts plus `.0` (release 1.0.0 is plugin version 1.0.0.0).
 
 ## [Unreleased]
 
+### Fixed
+- Jellyfin's API description (`/api-docs/openapi.json`) no longer answers 500 with KasuMeta
+  installed: one of its types had the same name as one of Jellyfin's. A second type that could
+  clash the same way in a later Jellyfin is renamed too. The API's JSON is unchanged.
+
 ## [1.4.0] - 2026-12-17
 
 Requires **Jellyfin 12.x** (built against 12.0, tested on 12.0, 12.1 and 12.4). KasuMeta has

@@ -763,7 +763,7 @@ components:
         Queued:
           type: integer
           description: Items waiting to be fetched; a backfill's progress.
-        Items: { $ref: "#/components/schemas/ItemCounts" }
+        Items: { $ref: "#/components/schemas/KasuMetaItemCounts" }
         RecentErrors:
           type: array
           description: The newest failed fetches (at most 10), newest first.
@@ -772,7 +772,7 @@ components:
           type: object
           description: Counters per provider (tmdb, tvdb, anilist) since the server started; a provider not used yet is absent.
           additionalProperties: { $ref: "#/components/schemas/ProviderCounters" }
-    ItemCounts:
+    KasuMetaItemCounts:
       type: object
       required: [Total, Ok, Skipped, Error, Pending]
       properties:
@@ -1018,8 +1018,8 @@ components:
           description: The requested locale, normalized.
         Results:
           type: array
-          items: { $ref: "#/components/schemas/SearchResult" }
-    SearchResult:
+          items: { $ref: "#/components/schemas/KasuMetaSearchResult" }
+    KasuMetaSearchResult:
       type: object
       required: [ItemId, Type, MatchedName, MatchedLocale]
       properties:
