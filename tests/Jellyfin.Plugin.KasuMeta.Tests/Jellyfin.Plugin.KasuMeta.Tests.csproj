@@ -35,4 +35,10 @@
     <ProjectReference Include="..\..\src\Jellyfin.Plugin.KasuMeta\Jellyfin.Plugin.KasuMeta.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\..\analyzers\KasuMeta.Analyzers\KasuMeta.Analyzers.csproj" OutputItemType="Analyzer" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
+    <AdditionalFiles Include="..\..\analyzers\comment-baseline.txt" />
+  </ItemGroup>
+
 </Project>
