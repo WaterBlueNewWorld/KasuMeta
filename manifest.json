@@ -8,6 +8,14 @@
         "category": "Metadata",
         "versions": [
             {
+                "version": "1.4.1.0",
+                "changelog": "1.4.1: Jellyfin's API description (/api-docs/openapi.json) no longer answers 500 with KasuMeta installed. KasuMeta's own API is unchanged. No effect on Jellyfin's stock UI: for frontends using the KasuMeta API. No database change.\n",
+                "targetAbi": "12.0.0.0",
+                "sourceUrl": "https://github.com/WaterBlueNewWorld/KasuMeta/releases/download/v1.4.1/kasumeta_1.4.1.0.zip",
+                "checksum": "87314e2ea14396277437718c2d8382aa",
+                "timestamp": "2026-12-28T04:41:31Z"
+            },
+            {
                 "version": "1.4.0.0",
                 "changelog": "1.4.0: picking images. Administrators can list every image the providers offer for an item (TMDB's full list, and TheTVDB and Fanart when Jellyfin's plugins for them are installed) with size, language and votes, and keep one. Uploaded images and links to hosts other than TMDB are served resized. The automatic choice now takes a language's largest image, with votes only breaking ties, so some artwork changes on its next refresh. No effect on Jellyfin's stock UI: for frontends using the KasuMeta API. No database change.\n",
                 "targetAbi": "12.0.0.0",
