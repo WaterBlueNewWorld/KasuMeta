@@ -70,7 +70,7 @@ Jellyfin 10.11 and older can't load the plugin: Jellyfin 12 moved to .NET 10.
 **By hand:**
 
 1. Build the plugin (see [Building](#building)), or take the zip from a release.
-2. Copy `Jellyfin.Plugin.KasuMeta.dll` into `<jellyfin config>/plugins/KasuMeta_1.4.0.0/`.
+2. Copy `Jellyfin.Plugin.KasuMeta.dll` into `<jellyfin config>/plugins/KasuMeta_1.4.1.0/`.
 3. Restart Jellyfin. KasuMeta appears under Dashboard › Plugins.
 
 ## Configuration
@@ -218,11 +218,12 @@ existing branches.
 
 ## Status
 
-1.4.0: picking images from everything the providers offer, and images served at the size asked,
-on top of 1.3.0's finding items by a genre or tag as overlays show it, 1.2.0's providers chosen
-per field, original-language fallback, genres and tags with a translation dictionary, and image
-uploads, 1.1.0's TMDB and TVDB providers, and 1.0.0's localized text, images, search, manual
-overrides, AniList titles and status panel. Verified on live Jellyfin 12.1 and 12.4 servers. See
+1.4.1: Jellyfin's `/api-docs/openapi.json` works again with KasuMeta installed, on top of
+1.4.0's picking images from everything the providers offer and images served at the size asked,
+1.3.0's finding items by a genre or tag as overlays show it, 1.2.0's providers chosen per field,
+original-language fallback, genres and tags with a translation dictionary, and image uploads,
+1.1.0's TMDB and TVDB providers, and 1.0.0's localized text, images, search, manual overrides,
+AniList titles and status panel. Verified on live Jellyfin 12.1 and 12.4 servers. See
 [CHANGELOG.md](CHANGELOG.md).
 
 ## Attribution
